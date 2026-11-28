@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ArrowLeft, ArrowRight, Check, ChevronDown, FileUp, Lock, Search, Sparkles, X } from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, ChevronDown, FileUp, Lock, Search, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { COLORS_PALETTE, type ClassSession, type ColorSwatch, type Subject } from "@/lib/horario-data"
 import { DEFAULT_PREFS, optionsOf, parseSchedule, readPdf, solve, type FreeDay, type Opt, type PCourse, type PlanPrefs, type SavedPlan, type WeightKey } from "@/lib/schedule-planner"
@@ -116,6 +116,8 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
 
   const [panel, setPanel] = useState<"materias" | "prefs">("materias")
   const [q, setQ] = useState("")
+  const [onlySel, setOnlySel] = useState(false)
+  useEffect(() => { if (!sel.length) setOnlySel(false) }, [sel.length])
   const [idx, setIdx] = useState(0)
   const [lit, setLit] = useState<number | null>(null)
 
@@ -177,11 +179,12 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
     const m = new Map<string, PCourse[]>()
     for (const c of courses) {
       if (nq && !norm(`${c.name} ${c.code}`).includes(nq)) continue
+      if (onlySel && !sel.includes(c.code)) continue
       const cat = c.cat ?? "Materias"
       m.set(cat, [...(m.get(cat) ?? []), c])
     }
     return [...m]
-  }, [courses, q])
+  }, [courses, q, onlySel, sel])
 
   const sat = chosen.some((c) => c.groups.some((g) => g.ses.some((s) => s.d === 5)))
   const satInPick = !!cur?.pick.some((o) => o.ses.some((s) => s.d === 5))
@@ -191,12 +194,12 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
     <div className="grid animate-rise items-start gap-5 pb-24 lg:grid-cols-[21rem_minmax(0,1fr)] lg:pb-0">
       {/* ───── Panel: materias y preferencias ───── */}
       <aside className="overflow-hidden rounded-2xl border bg-card lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col">
-        <div className="relative m-2 grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium" role="tablist">
+        <div className="relative m-3 mb-1 grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium" role="tablist">
           <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
             style={{ transform: `translateX(${panel === "prefs" ? 100 : 0}%)`, transition: `transform .45s ${spring}` }} />
           {([["materias", "Materias"], ["prefs", "Preferencias"]] as const).map(([v, label]) => (
             <button key={v} type="button" role="tab" aria-selected={panel === v} onClick={() => setPanel(v)}
-              className={cn("relative flex items-center justify-center gap-1.5 rounded-lg py-2 transition-colors", panel === v ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("relative flex h-9 items-center justify-center gap-1.5 rounded-lg transition-colors", panel === v ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
               {label}
               {v === "materias" && sel.length > 0 && <span key={sel.length} className="num grid h-5 min-w-5 animate-pop place-items-center rounded-full bg-brand px-1.5 text-[11px] text-white">{sel.length}</span>}
             </button>
@@ -204,59 +207,64 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
         </div>
 
         {panel === "materias" ? (
-          <div key="m" className="flex min-h-0 flex-1 animate-fade-in flex-col px-3 pb-3">
-            {chosen.length > 0 && (
-              <div className="mb-2.5 flex max-h-28 flex-wrap gap-1.5 overflow-auto">
-                {chosen.map((c) => (
-                  <span key={c.code} className="inline-flex max-w-full animate-pop items-center gap-1 rounded-full py-1 pl-2.5 pr-1 text-xs font-medium text-neutral-900" style={{ background: colors[c.code]?.bg }}>
-                    <span className="truncate">{c.name}</span>
-                    <button type="button" onClick={() => toggle(c.code)} aria-label={`Quitar ${c.name}`} className="grid size-5 shrink-0 place-items-center rounded-full transition hover:bg-black/10"><X className="size-3" /></button>
-                  </span>
+          <div key="m" className="flex min-h-0 flex-1 animate-fade-in flex-col">
+            <div className="space-y-2.5 px-4 pt-3 pb-2">
+              <label className="relative block">
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar materia o código" type="search"
+                  className="h-11 w-full rounded-xl border bg-background pr-3 pl-10 text-sm outline-none transition focus:border-foreground/40" />
+              </label>
+              {/* filtro: todas o solo las elegidas (reemplaza la fila de chips, que amontonaba el panel) */}
+              <div className="flex gap-1.5 text-xs font-medium">
+                {([[false, `Todas · ${courses.length}`], [true, `Elegidas · ${sel.length}`]] as const).map(([v, label]) => (
+                  <button key={String(v)} type="button" aria-pressed={onlySel === v} onClick={() => setOnlySel(v)} disabled={v && !sel.length}
+                    className={cn("rounded-full px-3 py-1.5 transition duration-300 disabled:opacity-40", onlySel === v ? "bg-foreground text-background" : "bg-muted text-muted-foreground hover:text-foreground")}>
+                    {label}
+                  </button>
                 ))}
               </div>
-            )}
-            <label className="relative block">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar materia o código" type="search"
-                className="h-10 w-full rounded-xl border bg-background pr-3 pl-9 text-sm outline-none transition focus:border-foreground/40" />
-            </label>
-            <div className="mt-2 -mr-1 max-h-[22rem] min-h-0 flex-1 overflow-auto pr-1 lg:max-h-none">
+            </div>
+            <div className="max-h-[24rem] min-h-0 flex-1 overflow-auto px-2 pb-2 [scrollbar-width:thin] lg:max-h-none">
               {groups.map(([cat, list]) => (
-                <details key={cat} open className="group/cat mt-1">
+                <section key={cat}>
                   {groups.length > 1 && (
-                    <summary className="flex cursor-pointer list-none items-center justify-between px-1 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {cat} · {list.length}<ChevronDown className="size-3.5 transition-transform group-open/cat:rotate-180" />
-                    </summary>
+                    <h4 className="sticky top-0 z-10 bg-card/95 px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
+                      {cat} <span className="font-normal opacity-70">· {list.length}</span>
+                    </h4>
                   )}
-                  <ul key={q} className="stagger">
+                  <ul key={`${q}${onlySel}`} className="stagger space-y-0.5">
                     {list.map((c) => {
                       const on = sel.includes(c.code)
                       const virtual = c.groups.every((g) => !g.ses.length)
+                      const col = colors[c.code]
                       return (
                         <li key={c.code}>
                           <button type="button" onClick={() => toggle(c.code)} aria-pressed={on}
-                            className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-foreground/[0.04] active:scale-[0.99]">
+                            className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition duration-300 active:scale-[0.99]", on ? "" : "hover:bg-foreground/[0.04]")}
+                            style={on ? { background: `color-mix(in oklab, ${col?.bg} 16%, transparent)` } : undefined}>
                             <span className={cn("grid size-5 shrink-0 place-items-center rounded-md border-2 transition duration-300", on ? "scale-110 -rotate-6 border-transparent" : "border-foreground/25")}
-                              style={on ? { background: colors[c.code]?.border } : undefined}>
+                              style={on ? { background: col?.border } : undefined}>
                               {on && <Check className="size-3.5 animate-pop text-white" strokeWidth={3} />}
                             </span>
-                            <span className="min-w-0 flex-1 text-sm leading-snug">{c.name}</span>
-                            <span className="num shrink-0 text-[11px] text-muted-foreground">{virtual ? "virtual" : `${c.groups.length} gr`}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm leading-snug">{c.name}</span>
+                              <span className="num mt-0.5 block text-[11px] text-muted-foreground">{virtual ? "Virtual" : `${c.groups.length} grupo${c.groups.length === 1 ? "" : "s"}`}</span>
+                            </span>
                           </button>
                         </li>
                       )
                     })}
                   </ul>
-                </details>
+                </section>
               ))}
-              {!groups.length && <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nada coincide con «{q}».</p>}
+              {!groups.length && <p className="px-3 py-8 text-center text-sm text-muted-foreground">{onlySel ? "Aún no eliges materias." : <>Nada coincide con «{q}».</>}</p>}
             </div>
-            <label className="mt-2 flex cursor-pointer items-center gap-2 truncate border-t px-1 pt-2.5 text-xs text-muted-foreground transition hover:text-foreground">
+            <label className="flex cursor-pointer items-center gap-2 border-t px-4 py-3 text-xs text-muted-foreground transition hover:text-foreground">
               <FileUp className="size-3.5 shrink-0" />
               <span className="truncate">{reading ? `Leyendo ${reading}…` : <>{plan.file ?? "PDF cargado"} · <u className="underline-offset-2">cambiar</u></>}</span>
               <input type="file" accept="application/pdf" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = "" }} />
             </label>
-            {error && <p className="mt-2 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">{error}</p>}
+            {error && <p className="mx-4 mb-3 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">{error}</p>}
           </div>
         ) : (
           <div key="p" className="animate-fade-in space-y-5 overflow-auto px-4 pt-2 pb-4">
@@ -353,7 +361,7 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
         )}
 
         {cur && (
-          <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex animate-rise items-center gap-3 rounded-2xl border bg-card/90 p-2.5 pl-4 shadow-(--card-shadow) backdrop-blur-xl md:bottom-4">
+          <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex animate-rise items-center gap-3 rounded-2xl border bg-card p-2.5 pl-4 shadow-(--card-shadow) md:bottom-4">
             <p className="min-w-0 flex-1 text-xs text-muted-foreground">
               {newCount ? `Crea ${newCount} materia${newCount === 1 ? "" : "s"} y ` : ""}reemplaza sus clases en tu horario.
               {satInPick && " Las del sábado no se agregan."}
@@ -464,7 +472,7 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
     <div className="overflow-x-auto overflow-y-hidden rounded-2xl border bg-card">
       <div className="min-w-[34rem] pb-2">
         <div className="flex px-1 pt-2.5 pb-2">
-          <div className="w-12 shrink-0" />
+          <div className="w-14 shrink-0" />
           {byDay.map((list, d) => (
             <div key={d} className="flex-1 text-center">
               <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{SHORT[d]}</span>
@@ -473,9 +481,10 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
           ))}
         </div>
         <div className="relative flex border-t" style={{ height: (h1 - h0) * PX + 12 }}>
-          <div className="relative w-12 shrink-0">
+          <div className="relative w-14 shrink-0">
             {Array.from({ length: h1 - h0 + 1 }, (_, i) => (
-              <span key={i} className="num absolute right-2.5 text-[10px] text-muted-foreground/80" style={{ top: i * PX - 6 + 6 }}>{timeLabel((h0 + i) * 60)}</span>
+              // eje compacto: «6:00» (24 h) o «6 AM» (12 h), siempre en una línea
+              <span key={i} className="num absolute right-2.5 whitespace-nowrap text-[10px] text-muted-foreground/80" style={{ top: i * PX }}>{timeLabel((h0 + i) * 60).replace(/:00 (AM|PM)$/, " $1")}</span>
             ))}
           </div>
           {byDay.map((list, d) => {
@@ -513,7 +522,7 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
             )
           })}
           {prefs.end > h0 && prefs.end < h1 && (
-            <div aria-hidden className="pointer-events-none absolute right-0 left-12 z-[5] border-t-2 border-dashed border-brand/70 transition-[top] duration-500" style={{ top: y(prefs.end * 60) + 6, viewTransitionName: "pv-end" }}>
+            <div aria-hidden className="pointer-events-none absolute right-0 left-14 z-[5] border-t-2 border-dashed border-brand/70 transition-[top] duration-500" style={{ top: y(prefs.end * 60) + 6, viewTransitionName: "pv-end" }}>
               <span className="num absolute -top-2.5 right-1.5 rounded-full bg-brand px-2 py-px text-[10px] font-semibold text-white">{timeLabel(prefs.end * 60)}</span>
             </div>
           )}
