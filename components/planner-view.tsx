@@ -6,7 +6,7 @@ import { CalendarDays, GraduationCap, ClipboardList, UserX, House, Settings, Wif
 import { clearOfflineCache } from "@/components/sw-register"
 import { Tabs, TabsContent } from "@/components/ui/tabs"
 import { HoyTab } from "@/components/hoy-tab"
-import { NO_HIDDEN, addStudy, studyFromConfigs, withStudy, withStudyGoal, type HiddenMap } from "@/lib/horario-data"
+import { NO_HIDDEN, addStudy, planFromConfigs, studyFromConfigs, withStudy, withStudyGoal, type HiddenMap } from "@/lib/horario-data"
 import dynamic from "next/dynamic"
 import type { PlannerState } from "@/app/actions/planner"
 import { SemesterSwitcher } from "@/components/semester-switcher"
@@ -70,6 +70,10 @@ export function PlannerView({ initial, userName, userEmail, userImage }: { initi
     setSubjectConfigs((prev) => withStudy(prev, addStudy(studyFromConfigs(prev), day, subjectId, minutes)))
   }, [setSubjectConfigs])
   const focus = useFocus(logStudy)
+  // «Armar horario» (desde el PDF de la universidad) vive dentro de Horario; se abre desde ahí, desde Hoy o al crear un semestre
+  const [planning, setPlanning] = useState(false)
+  const plan = planFromConfigs(subjectConfigs)
+  const startPlanning = () => { setPlanning(true); setTab("horario") }
 
   // Precarga el resto de pestañas cuando el navegador está libre (salvo con ahorro de datos): al cambiar de pestaña ya están listas.
   useEffect(() => {
@@ -158,7 +162,9 @@ export function PlannerView({ initial, userName, userEmail, userImage }: { initi
 
   const semesterSwitcher = (
     <SemesterSwitcher className="max-w-28 sm:max-w-44 lg:max-w-full" semesters={semesters} activeSubjectCount={subjects.length}
-      onSwitch={switchSemester} onCreate={createSemester} onRename={renameSemester} onDelete={deleteSemester} />
+      onSwitch={(id) => { setPlanning(false); switchSemester(id) }}
+      onCreate={(name) => { createSemester(name); startPlanning() }} // semestre nuevo = horario vacío: se arranca armándolo
+      onRename={renameSemester} onDelete={deleteSemester} />
   )
 
   return (
@@ -277,6 +283,7 @@ export function PlannerView({ initial, userName, userEmail, userImage }: { initi
               hiddenNotas={hiddenSubjectsByTab.notas}
               onNavigate={setTab}
               onFocus={() => setTab("enfoque")}
+              onPlan={startPlanning}
             />
           </TabsContent>
           <TabsContent value="enfoque" className="animate-rise">
@@ -294,6 +301,9 @@ export function PlannerView({ initial, userName, userEmail, userImage }: { initi
               setSubjectConfigs={setSubjectConfigs}
               teachers={teachers}
               setTeachers={setTeachers}
+              plan={plan}
+              planning={planning}
+              setPlanning={setPlanning}
             />
           </TabsContent>
           <TabsContent value="notas" className="animate-rise">

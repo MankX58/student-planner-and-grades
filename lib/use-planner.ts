@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { migrateFromLocal, savePlannerData, type PlannerState } from "@/app/actions/planner"
-import { DEFAULT_CLASSES, NO_HIDDEN, normalizeHidden, migrateTeachers, teachersFromConfigs, withDirectory, kindsFromConfigs, withKinds, semestersFromConfigs, withSemesters, SEMESTERS_KEY, TEACHERS_KEY, type SemesterData, type Teacher, type EventKind, type ClassSession, type Exam, type Grade, type Absence, type SubjectConfig, type HiddenMap } from "@/lib/horario-data"
+import { DEFAULT_CLASSES, NO_HIDDEN, normalizeHidden, migrateTeachers, teachersFromConfigs, withDirectory, kindsFromConfigs, withKinds, semestersFromConfigs, withSemesters, vividColors, SEMESTERS_KEY, TEACHERS_KEY, PLAN_KEY, type SemesterData, type Teacher, type EventKind, type ClassSession, type Exam, type Grade, type Absence, type SubjectConfig, type HiddenMap } from "@/lib/horario-data"
 import type { Subject } from "@/lib/horario-data"
 
 const LOCAL_KEYS = {
@@ -39,12 +39,14 @@ function readLocalState(): PlannerState | null {
 
 const EMPTY_SEMESTER: SemesterData = { subjects: [], classes: [], grades: {}, exams: [], absences: [], subjectConfigs: {}, hidden: NO_HIDDEN }
 const isReserved = (k: string) => k.startsWith("__")
+/** Datos reservados que pertenecen a cada semestre (no se comparten): profesores y el horario armado desde el PDF. */
+const perSemester = (k: string) => k === TEACHERS_KEY || k === PLAN_KEY
 
 export function usePlanner(initial: PlannerState) {
   // Los datos llegan ya cargados desde el servidor (ver app/page.tsx); migrateTeachers pasa a los profesores antiguos al directorio.
   const [init] = useState(() => {
     const mig = migrateTeachers(initial.subjects ?? [], initial.subjectConfigs ?? {})
-    return { ...initial, subjects: mig.subjects, subjectConfigs: mig.configs, hidden: normalizeHidden(initial.hidden) }
+    return { ...initial, subjects: vividColors(mig.subjects), subjectConfigs: mig.configs, hidden: normalizeHidden(initial.hidden) }
   })
   const [subjects, setSubjects] = useState<Subject[]>(init.subjects)
   const [classes, setClasses] = useState<ClassSession[]>(init.classes)
@@ -65,7 +67,7 @@ export function usePlanner(initial: PlannerState) {
             const data = await migrateFromLocal(local)
             if (cancelled) return
             const mig = migrateTeachers(data.subjects ?? [], data.subjectConfigs ?? {})
-            setSubjects(mig.subjects)
+            setSubjects(vividColors(mig.subjects))
             setClasses(data.classes)
             setGrades(data.grades)
             setExams(data.exams)
@@ -134,16 +136,16 @@ export function usePlanner(initial: PlannerState) {
   function loadSemester(nextId: string, list: typeof semesters.list, target: SemesterData, archive: typeof semesters.archive) {
     const current: SemesterData = {
       subjects, classes, grades, exams, absences, hidden,
-      subjectConfigs: Object.fromEntries(Object.entries(subjectConfigs).filter(([k]) => !isReserved(k) || k === TEACHERS_KEY)),
+      subjectConfigs: Object.fromEntries(Object.entries(subjectConfigs).filter(([k]) => !isReserved(k) || perSemester(k))),
     }
     const nextArchive = { ...archive, [semesters.activeId]: current }
     delete nextArchive[nextId]
-    // lo compartido entre semestres (regla global de faltas, categorías, estudio) se queda; los profesores van con su semestre
-    const shared = Object.fromEntries(Object.entries(subjectConfigs).filter(([k]) => isReserved(k) && k !== SEMESTERS_KEY && k !== TEACHERS_KEY))
+    // lo compartido entre semestres (regla global de faltas, categorías, estudio) se queda; profesores y plan van con su semestre
+    const shared = Object.fromEntries(Object.entries(subjectConfigs).filter(([k]) => isReserved(k) && k !== SEMESTERS_KEY && !perSemester(k)))
     // semestres archivados antes de este cambio no traen profesores: se rescatan del directorio los que usan sus materias
     const used = new Set(target.subjects.flatMap((s) => s.teacherIds ?? []))
     const targetTeachers = target.subjectConfigs[TEACHERS_KEY]?.teachers ?? teachers.filter((t) => used.has(t.id))
-    setSubjects(target.subjects)
+    setSubjects(vividColors(target.subjects))
     setClasses(target.classes)
     setGrades(target.grades)
     setExams(target.exams)

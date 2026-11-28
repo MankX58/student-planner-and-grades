@@ -1,3 +1,5 @@
+import type { SavedPlan } from "@/lib/schedule-planner"
+
 /** Un horario de asesoría de un profesor: un día de la semana y una franja (minutos desde medianoche). */
 export type OfficeSlot = { id: string; day: number; start: number; end: number }
 
@@ -212,6 +214,7 @@ export type SubjectConfig = {
   weeklyHours?: number   // nombre anterior de blockHours (se sigue leyendo)
   goal?: number          // meta de nota de la materia (3.0 por defecto)
   study?: StudyEntry[]   // solo en la entrada reservada STUDY_KEY: el registro del modo enfoque
+  plan?: SavedPlan       // solo en la entrada reservada PLAN_KEY: el horario armado desde el PDF
 }
 
 /* ───────────── Modo enfoque: registro de estudio ─────────────
@@ -285,16 +288,41 @@ export type ColorSwatch = {
   border: string
 }
 
-// Únicamente los colores principales (pasteles curados). El usuario puede
-// agregar colores personalizados adicionales, que se guardan aparte.
+// Colores principales: pasteles con un toque más de color (80 % el pastel original, 20 % un tono vivo).
+// El usuario puede agregar colores personalizados adicionales, que se guardan aparte.
 export const COLORS_PALETTE: ColorSwatch[] = [
-  { bg: "#fbeec6", border: "#e0b53e" }, // crema
-  { bg: "#f5aaa3", border: "#e26b60" }, // salmón
-  { bg: "#aecdee", border: "#5b94d6" }, // azul
-  { bg: "#d8e7f6", border: "#8fb8e0" }, // azul claro
-  { bg: "#f4c79c", border: "#df9750" }, // naranja
-  { bg: "#bcdcab", border: "#7cb45f" }, // verde
+  { bg: "#fbeab4", border: "#dfb236" }, // crema
+  { bg: "#f7a79f", border: "#e36659" }, // salmón
+  { bg: "#a8caf0", border: "#5490d7" }, // azul
+  { bg: "#cee5f6", border: "#7fb4de" }, // azul claro
+  { bg: "#f6c495", border: "#e19349" }, // naranja
+  { bg: "#b8dca5", border: "#74b258" }, // verde
+  { bg: "#d8caf5", border: "#987cdd" }, // lila
+  { bg: "#f6c3d9", border: "#df80ac" }, // rosa
 ]
+
+/** Paletas anteriores, en el mismo orden (pastel original y la versión más viva que hubo un momento):
+ *  las materias que las usan pasan al tono equivalente de la paleta actual. */
+const OLD_PALETTE_BG = [
+  ["#fbeec6", "#f5aaa3", "#aecdee", "#d8e7f6", "#f4c79c", "#bcdcab"],
+  ["#fdd86a", "#ff9d8f", "#8fbdf6", "#a8dcf5", "#ffb978", "#a6dc8c", "#c8b4f6", "#f8a9cf"],
+]
+export function vividColors(subjects: Subject[]): Subject[] {
+  return subjects.map((s) => {
+    const bg = s.bg?.toLowerCase()
+    const i = OLD_PALETTE_BG.reduce((found, list) => (found >= 0 ? found : list.indexOf(bg)), -1)
+    return i < 0 ? s : { ...s, bg: COLORS_PALETTE[i].bg, border: COLORS_PALETTE[i].border }
+  })
+}
+
+/* ───────────── Armar horario (desde el PDF de la universidad) ─────────────
+ * La oferta leída, lo elegido y los vínculos código → materia viajan con cada semestre, en subjectConfigs[PLAN_KEY]. */
+export const PLAN_KEY = "__plan"
+export const planFromConfigs = (c: Record<string, SubjectConfig>): SavedPlan | undefined => c[PLAN_KEY]?.plan
+export const withPlan = (c: Record<string, SubjectConfig>, plan: SavedPlan | undefined): Record<string, SubjectConfig> => {
+  const { [PLAN_KEY]: _old, ...rest } = c
+  return plan ? { ...rest, [PLAN_KEY]: { plan } } : rest
+}
 
 const CUSTOM_COLORS_KEY = "horario-custom-colors"
 

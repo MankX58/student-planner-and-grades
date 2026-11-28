@@ -1,7 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState, useRef } from "react"
-import { Plus, CalendarDays, GraduationCap, Download, Users, CalendarPlus, Share } from "lucide-react"
+import { Plus, CalendarDays, GraduationCap, Download, Users, CalendarPlus, Share, FileUp, Sparkles, ArrowLeft } from "lucide-react"
+import { ArmarHorario, type PlanPick } from "./armar-horario"
+import { pickDefaultColor } from "./materias-tab"
+import { withPlan, type ColorSwatch } from "@/lib/horario-data"
+import type { SavedPlan } from "@/lib/schedule-planner"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useSheetBack } from "@/lib/use-sheet-back"
 import { downloadIcs, nextWeekday } from "@/lib/ics"
@@ -46,7 +50,13 @@ type Props = {
   setSubjectConfigs: React.Dispatch<React.SetStateAction<Record<string, SubjectConfig>>>
   teachers: Teacher[]
   setTeachers: (u: Teacher[] | ((prev: Teacher[]) => Teacher[])) => void
+  /** Horario armado desde el PDF de la universidad (si se usó en este semestre) */
+  plan: SavedPlan | undefined
+  planning: boolean
+  setPlanning: (v: boolean) => void
 }
+
+const norm = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim()
 
 /** Minutos desde medianoche "ahora", refrescado cada 30 s (null hasta montar, para no romper la hidratación). */
 function useNowMinutes() {
@@ -60,7 +70,7 @@ function useNowMinutes() {
   return now
 }
 
-export function HorarioTab({ subjects, setSubjects, classes, setClasses, setGrades, setExams, setAbsences, setSubjectConfigs, teachers, setTeachers }: Props) {
+export function HorarioTab({ subjects, setSubjects, classes, setClasses, setGrades, setExams, setAbsences, setSubjectConfigs, teachers, setTeachers, plan, planning, setPlanning }: Props) {
   const { settings } = useSettings()
   const PX_PER_HOUR = ROW_PX[settings.rowHeight]
   const timeLabel = (minutes: number) => minutesToLabel(minutes, settings.timeFormat)
@@ -275,6 +285,49 @@ export function HorarioTab({ subjects, setSubjects, classes, setClasses, setGrad
   const [exportOpen, setExportOpen] = useState(false)
   useSheetBack(exportOpen, () => setExportOpen(false))
 
+  /** Pasa la propuesta elegida a Mi semestre: reutiliza las materias que ya existen (mismo vínculo o nombre), crea las que faltan
+   *  y reemplaza solo las clases de las materias que vienen del plan. Notas, faltas y agenda no se tocan. */
+  function applyPlan(p: SavedPlan, picks: PlanPick[], colors: Record<string, ColorSwatch>) {
+    const links = { ...p.links }
+    let subs = subjects
+    for (const { course } of picks) {
+      const found = subs.find((s) => s.id === links[course.code]) ?? subs.find((s) => norm(s.name) === norm(course.name))
+      if (found) { links[course.code] = found.id; continue }
+      const id = crypto.randomUUID(), col = colors[course.code] ?? pickDefaultColor(subs)
+      subs = [...subs, { id, name: course.name, bg: col.bg, border: col.border }]
+      links[course.code] = id
+    }
+    const fromPlan = new Set(Object.values(links))
+    setSubjects(subs)
+    setClasses((prev) => [
+      ...prev.filter((c) => !fromPlan.has(c.subjectId)),
+      ...picks.flatMap(({ course, opt }) => opt.ses.filter((s) => s.d <= 4).map((s) => ({
+        id: crypto.randomUUID(), subjectId: links[course.code], day: s.d, startTime: s.s, endTime: s.e, group: opt.groups[0], room: s.room ?? "",
+      }))),
+    ])
+    setSubjectConfigs((prev) => withPlan(prev, { ...p, links }))
+    setPlanning(false)
+    setView("semana")
+  }
+
+  if (planning) return (
+    <div className="space-y-5 animate-fade-in">
+      <header className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold tracking-tight">Armar horario</h2>
+          <p className="hidden text-sm text-muted-foreground md:block">Desde la oferta de tu universidad, con la menor cantidad de huecos.</p>
+        </div>
+        {plan?.courses.length ? (
+          <Button onClick={() => setPlanning(false)} variant="ghost" size="sm" className="rounded-full"><ArrowLeft className="mr-1 size-4" />{classes.length ? "Mi horario" : "Salir"}</Button>
+        ) : null}
+      </header>
+      <ArmarHorario plan={plan} subjects={subjects} classes={classes} timeLabel={timeLabel}
+        onChange={(next) => setSubjectConfigs((prev) => withPlan(prev, next))} onApply={applyPlan} onClose={() => setPlanning(false)} />
+    </div>
+  )
+  // «Cambiar grupos» solo aparece si este semestre ya se armó con el PDF: ahí reabrir el plan tiene sentido
+  const planned = !!plan?.courses.length && Object.keys(plan.links ?? {}).length > 0
+
   const dayList = classesForDay(selectedMobileDay)
   const dayHours = dayList.reduce((n, c) => n + (c.endTime - c.startTime), 0) / 60
 
@@ -324,6 +377,12 @@ export function HorarioTab({ subjects, setSubjects, classes, setClasses, setGrad
         )}
         {view === "semana" && (
           <div className="flex items-center gap-2">
+            {planned && classes.length > 0 && (
+              <Button onClick={() => setPlanning(true)} variant="outline" size="sm" aria-label="Cambiar grupos" className="rounded-full">
+                <Sparkles className="size-4 text-brand sm:mr-1" />
+                <span className="hidden sm:inline">Cambiar grupos</span>
+              </Button>
+            )}
             {/* Un solo botón para sacar el horario de la app: calendario o PDF */}
             {classes.length > 0 && (
               <Button onClick={() => setExportOpen(true)} variant="outline" size="sm" aria-label="Exportar horario" className="rounded-full">
@@ -389,22 +448,36 @@ export function HorarioTab({ subjects, setSubjects, classes, setClasses, setGrad
         />
       ) : (
         <>
+      {/* Horario vacío: el momento natural para armarlo desde el PDF de la U (o, si prefieres, a mano) */}
       {classes.length === 0 && (
-        <div className="animate-scale-in rounded-xl border-2 border-dashed bg-card px-6 py-14 text-center">
-          <div className="mx-auto mb-4 grid size-14 place-items-center rounded-xl bg-foreground/10">
-            <CalendarDays className="size-6" />
+        <div className="grid gap-3 sm:grid-cols-[1.4fr_1fr]">
+          <button type="button" onClick={() => setPlanning(true)}
+            className="group relative animate-scale-in overflow-hidden rounded-2xl border bg-card p-6 text-left transition duration-300 hover:-translate-y-0.5 hover:shadow-(--card-shadow) active:scale-[0.99]">
+            <div aria-hidden className="absolute -top-16 -right-16 size-48 rounded-full bg-brand/10 blur-2xl transition-transform duration-700 group-hover:scale-125" />
+            <div className="grad relative mb-4 grid size-12 place-items-center rounded-xl shadow-lg shadow-black/15"><Sparkles className="size-5" /></div>
+            <h3 className="relative text-lg font-semibold">{plan?.courses.length ? "Sigue armando tu horario" : "Ármalo desde el PDF de la U"}</h3>
+            <p className="relative mt-1 max-w-sm text-sm text-muted-foreground">
+              {plan?.courses.length
+                ? `Tienes ${plan.sel.length} materia${plan.sel.length === 1 ? "" : "s"} elegida${plan.sel.length === 1 ? "" : "s"} de la oferta. Retoma donde ibas.`
+                : "Sube la oferta de horarios, marca tus materias y elige entre las combinaciones con menos huecos."}
+            </p>
+            <span className="relative mt-5 inline-flex items-center gap-2 text-sm font-semibold text-brand">
+              {plan?.courses.length ? "Continuar" : <><FileUp className="size-4" /> Subir PDF de horarios</>}
+              <span className="transition-transform duration-300 group-hover:translate-x-1">→</span>
+            </span>
+          </button>
+          <div className="flex animate-scale-in flex-col justify-center rounded-2xl border border-dashed px-6 py-6 [animation-delay:80ms]">
+            <div className="mb-3 grid size-10 place-items-center rounded-xl bg-foreground/[0.07]"><CalendarDays className="size-5" /></div>
+            <h3 className="font-semibold">O agrégalo a mano</h3>
+            <p className="mt-1 mb-4 text-sm text-muted-foreground">
+              {subjects.length === 0 ? "Crea tus materias y ubícalas en la semana." : "Agrega tus clases una por una."}
+            </p>
+            {subjects.length === 0 ? (
+              <Button variant="outline" className="w-fit" onClick={() => { setRequest({ kind: "new" }); setView("materias") }}>Crear primera materia</Button>
+            ) : (
+              <Button variant="outline" className="w-fit" onClick={() => openNew()}>Agregar primera clase</Button>
+            )}
           </div>
-          <h3 className="text-lg font-semibold">Tu horario está vacío</h3>
-          <p className="mx-auto mt-1 mb-5 max-w-xs text-sm text-muted-foreground">
-            {subjects.length === 0
-              ? "Primero crea tus materias; después las ubicas en la semana."
-              : "Agrega tu primera clase para empezar a organizar tu semestre."}
-          </p>
-          {subjects.length === 0 ? (
-            <Button onClick={() => { setRequest({ kind: "new" }); setView("materias") }}>Crear primera materia</Button>
-          ) : (
-            <Button onClick={() => openNew()}>Agregar primera clase</Button>
-          )}
         </div>
       )}
 

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { ArrowRight, Check, GraduationCap, Play, Timer, UserX } from "lucide-react"
+import { ArrowRight, Check, GraduationCap, Play, Sparkles, Timer, UserX } from "lucide-react"
 import { Ring } from "@/components/ui/ring"
 import { dailyGoalOf, focusStats, fmtMin } from "@/components/focus"
 import { cn } from "@/lib/utils"
@@ -40,6 +40,8 @@ type Props = {
   hiddenNotas: string[]
   onNavigate: (tab: string) => void
   onFocus: () => void
+  /** Abre «Armar horario» (desde el PDF de la universidad) */
+  onPlan: () => void
 }
 
 const fmtDur = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`)
@@ -75,7 +77,7 @@ const card = "overflow-hidden rounded-2xl border bg-card"
 const row = "w-full px-4 py-3 text-left transition hover:bg-muted/60 active:bg-muted"
 const tile = "min-w-0 rounded-2xl border bg-card px-3 py-3 text-left transition hover:bg-muted/60 active:scale-[0.97]"
 
-export function HoyTab({ subjects, classes, grades, exams: savedExams, absences, subjectConfigs, hiddenNotas, onNavigate, onFocus }: Props) {
+export function HoyTab({ subjects, classes, grades, exams: savedExams, absences, subjectConfigs, hiddenNotas, onNavigate, onFocus, onPlan }: Props) {
   const { settings } = useSettings()
   const now = useNow()
   const label = (m: number) => minutesToLabel(m, settings.timeFormat)
@@ -140,14 +142,23 @@ export function HoyTab({ subjects, classes, grades, exams: savedExams, absences,
     return (
       <div className="animate-fade-in rounded-2xl border border-dashed px-6 py-14 text-center">
         <h2 className="text-lg font-semibold">Empecemos tu semestre</h2>
-        <p className="mx-auto mt-1.5 max-w-sm text-sm text-muted-foreground">Crea tus materias y clases en el horario; aquí verás qué sigue cada día, tu agenda y los avisos importantes.</p>
-        <button
-          type="button"
-          onClick={() => onNavigate("horario")}
-          className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-foreground px-5 text-sm font-semibold text-background transition hover:opacity-90 active:scale-[0.97]"
-        >
-          Ir al horario <ArrowRight className="size-4" />
-        </button>
+        <p className="mx-auto mt-1.5 max-w-sm text-sm text-muted-foreground">Arma tu horario con la oferta de la U; aquí verás qué sigue cada día, tu agenda y los avisos importantes.</p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onPlan}
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-foreground px-5 text-sm font-semibold text-background transition hover:opacity-90 active:scale-[0.97]"
+          >
+            <Sparkles className="size-4" /> Armar desde el PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate("horario")}
+            className="inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-medium text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.97]"
+          >
+            A mano <ArrowRight className="size-4" />
+          </button>
+        </div>
       </div>
     )
   }

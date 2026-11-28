@@ -1,0 +1,524 @@
+"use client"
+
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
+import { ArrowLeft, ArrowRight, Check, ChevronDown, FileUp, Lock, Search, Sparkles, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { COLORS_PALETTE, type ClassSession, type ColorSwatch, type Subject } from "@/lib/horario-data"
+import { DEFAULT_PREFS, optionsOf, parseSchedule, readPdf, solve, type FreeDay, type Opt, type PCourse, type PlanPrefs, type SavedPlan, type WeightKey } from "@/lib/schedule-planner"
+import { cn } from "@/lib/utils"
+
+const SHORT = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"]
+const FREE: [FreeDay, string][] = [["mon", "Lunes"], ["fri", "Viernes"], ["any", "Lun o Vie"], ["none", "Da igual"]]
+const WEIGHTS: [WeightKey, string][] = [["gap", "Evitar huecos"], ["late", "Salir temprano"], ["free", "Tener el día libre"], ["early", "No madrugar"], ["days", "Ir menos días"]]
+const spring = "cubic-bezier(.34,1.4,.5,1)"
+const PX = 40 // px por hora en la vista previa
+const norm = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+const hours = (min: number) => { const h = min / 60; return `${Number.isInteger(h) ? h : h.toFixed(1)} h` }
+
+export type PlanPick = { course: PCourse; opt: Opt }
+
+type Props = {
+  plan: SavedPlan | undefined
+  subjects: Subject[]
+  classes: ClassSession[]
+  onChange: (plan: SavedPlan | undefined) => void
+  onApply: (plan: SavedPlan, picks: PlanPick[], colors: Record<string, ColorSwatch>) => void
+  onClose: () => void
+  timeLabel: (min: number) => string
+}
+
+/** Arma el horario del semestre desde el PDF de oferta: eliges materias y te propone las mejores combinaciones de grupos. */
+export function ArmarHorario({ plan, subjects, classes, onChange, onApply, onClose, timeLabel }: Props) {
+  const [reading, setReading] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function load(file: File | undefined) {
+    if (!file) return
+    setError(null)
+    setReading(file.name)
+    try {
+      const courses = parseSchedule(await readPdf(await file.arrayBuffer()))
+      if (!courses.length) throw new Error("No encontré materias con horario en ese PDF. Si es una imagen escaneada, no tiene texto que leer.")
+      // al cambiar de PDF se conserva lo que ya estaba elegido (si los códigos siguen existiendo)
+      const keep = (plan?.sel ?? []).filter((k) => courses.some((c) => c.code === k))
+      onChange({ courses, sel: keep, pins: {}, prefs: plan?.prefs ?? DEFAULT_PREFS, links: plan?.links ?? {}, file: file.name })
+    } catch (e) {
+      setError(e instanceof Error && e.message.length < 160 ? e.message : "No pude leer ese PDF.")
+    } finally {
+      setReading(null)
+    }
+  }
+
+  if (!plan?.courses.length) return <Upload reading={reading} error={error} onFile={load} onClose={onClose} hasClasses={classes.length > 0} />
+  return <Planner plan={plan} subjects={subjects} onChange={onChange} onApply={onApply} onFile={load} reading={reading} error={error} timeLabel={timeLabel} />
+}
+
+/* ───────────── Paso 1: subir el PDF ───────────── */
+
+function Upload({ reading, error, onFile, onClose, hasClasses }: { reading: string | null; error: string | null; onFile: (f?: File) => void; onClose: () => void; hasClasses: boolean }) {
+  const [over, setOver] = useState(false)
+  return (
+    <div className="animate-rise space-y-4">
+      <label
+        onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); onFile(e.dataTransfer.files[0]) }}
+        className={cn(
+          "group relative flex cursor-pointer flex-col items-center overflow-hidden rounded-2xl border-2 border-dashed bg-card px-6 py-14 text-center transition duration-300",
+          over ? "scale-[1.01] border-brand bg-brand/[0.06]" : "hover:border-foreground/30"
+        )}
+      >
+        <input type="file" accept="application/pdf" className="sr-only" disabled={!!reading} onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = "" }} />
+        {/* bloques de colores que «flotan»: anticipan la semana que se va a armar */}
+        <div aria-hidden className="mb-5 flex h-14 items-end gap-1.5">
+          {COLORS_PALETTE.slice(0, 5).map((c, i) => (
+            <span key={c.bg} className={cn("w-5 rounded-md shadow-[inset_0_-3px_0_var(--b)] transition-transform duration-500", reading ? "animate-pulse" : "group-hover:-translate-y-1")}
+              style={{ background: c.bg, "--b": c.border, height: [34, 52, 26, 44, 30][i], transitionDelay: `${i * 40}ms`, animation: reading ? undefined : `rise .5s ${i * 70}ms both` } as React.CSSProperties} />
+          ))}
+        </div>
+        {reading ? (
+          <>
+            <h3 className="text-lg font-semibold">Leyendo tu PDF…</h3>
+            <p className="mt-1 max-w-xs truncate text-sm text-muted-foreground">{reading}</p>
+          </>
+        ) : (
+          <>
+            <h3 className="text-lg font-semibold">Arma tu horario desde la oferta de la U</h3>
+            <p className="mx-auto mt-1.5 max-w-sm text-sm text-muted-foreground">
+              Sube el PDF de horarios con códigos, grupos y horas. Eliges tus materias y te propongo las combinaciones con menos huecos.
+            </p>
+            <span className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-foreground px-5 text-sm font-semibold text-background transition group-hover:opacity-90 group-active:scale-[0.97]">
+              <FileUp className="size-4" /> Elegir PDF
+            </span>
+            <p className="mt-3 text-xs text-muted-foreground">o arrástralo aquí · se lee en tu dispositivo, no se sube a ningún lado</p>
+          </>
+        )}
+      </label>
+      {error && <p role="alert" className="animate-rise rounded-xl bg-amber-500/15 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">{error}</p>}
+      <button type="button" onClick={onClose} className="mx-auto flex items-center gap-1.5 text-sm text-muted-foreground transition hover:text-foreground">
+        <ArrowLeft className="size-4" /> {hasClasses ? "Volver a mi horario" : "Prefiero agregar mis clases a mano"}
+      </button>
+    </div>
+  )
+}
+
+/* ───────────── Paso 2: elegir y comparar ───────────── */
+
+function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, timeLabel }: {
+  plan: SavedPlan; subjects: Subject[]; onChange: (p: SavedPlan) => void; onApply: Props["onApply"]
+  onFile: (f?: File) => void; reading: string | null; error: string | null; timeLabel: (m: number) => string
+}) {
+  const { courses, sel, pins } = plan
+  const prefs = { ...DEFAULT_PREFS, ...plan.prefs, w: { ...DEFAULT_PREFS.w, ...plan.prefs?.w } }
+  const set = (p: Partial<SavedPlan>) => onChange({ ...plan, ...p })
+  const setPrefs = (p: Partial<PlanPrefs>) => set({ prefs: { ...prefs, ...p } })
+
+  const [panel, setPanel] = useState<"materias" | "prefs">("materias")
+  const [q, setQ] = useState("")
+  const [idx, setIdx] = useState(0)
+  const [lit, setLit] = useState<number | null>(null)
+
+  const chosen = useMemo(() => sel.map((k) => courses.find((c) => c.code === k)).filter((c): c is PCourse => !!c), [sel, courses])
+
+  // colores: los de la materia que ya existe en Mi semestre; si es nueva, el siguiente de la paleta que no se use
+  const colors = useMemo(() => {
+    const out: Record<string, ColorSwatch> = {}
+    const used = new Set(subjects.map((s) => s.bg))
+    for (const c of chosen) {
+      const s = subjects.find((x) => x.id === plan.links[c.code]) ?? subjects.find((x) => norm(x.name) === norm(c.name))
+      if (s) { out[c.code] = { bg: s.bg, border: s.border }; continue }
+      const free = COLORS_PALETTE.find((p) => !used.has(p.bg)) ?? COLORS_PALETTE[Object.keys(out).length % COLORS_PALETTE.length]
+      used.add(free.bg)
+      out[c.code] = free
+    }
+    return out
+  }, [chosen, subjects, plan.links])
+
+  // las preferencias se aplican «diferidas»: los controles responden al instante aunque haya muchas combinaciones
+  const dPrefs = useDeferredValue(prefs)
+  const result = useMemo(() => solve(chosen, dPrefs, pins), [chosen, dPrefs, pins]) // eslint-disable-line react-hooks/exhaustive-deps
+  const key = (i: number) => result.list[i]?.pick.map((o) => o.sig).join("#") ?? ""
+  const shownKey = useRef("")
+  useEffect(() => {
+    // si la propuesta que estabas viendo sigue existiendo, te quedas en ella
+    const k = result.list.findIndex((_, i) => key(i) === shownKey.current)
+    setIdx(k >= 0 ? k : 0)
+  }, [result]) // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = result.list[Math.min(idx, result.list.length - 1)]
+  shownKey.current = cur ? cur.pick.map((o) => o.sig).join("#") : ""
+
+  function go(i: number) {
+    if (i < 0 || i >= result.list.length || i === idx) return
+    const motion = document.documentElement.dataset.motion !== "reduced" && !matchMedia("(prefers-reduced-motion: reduce)").matches
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void> } }
+    if (motion && doc.startViewTransition) doc.startViewTransition(() => flushSync(() => setIdx(i))).ready.catch(() => {})
+    else setIdx(i)
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest("input, textarea, select, [role=dialog]")) return
+      if (e.key === "ArrowRight") go(idx + 1)
+      if (e.key === "ArrowLeft") go(idx - 1)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
+  const toggle = (code: string) => {
+    if (sel.includes(code)) { const { [code]: _p, ...rest } = pins; set({ sel: sel.filter((k) => k !== code), pins: rest }) }
+    else set({ sel: [...sel, code] })
+  }
+  const pin = (code: string, sig: string) => { const { [code]: _p, ...rest } = pins; set({ pins: sig ? { ...rest, [code]: sig } : rest }) }
+
+  // lista de materias por categoría, con búsqueda sin tildes
+  const groups = useMemo(() => {
+    const nq = norm(q.trim())
+    const m = new Map<string, PCourse[]>()
+    for (const c of courses) {
+      if (nq && !norm(`${c.name} ${c.code}`).includes(nq)) continue
+      const cat = c.cat ?? "Materias"
+      m.set(cat, [...(m.get(cat) ?? []), c])
+    }
+    return [...m]
+  }, [courses, q])
+
+  const sat = chosen.some((c) => c.groups.some((g) => g.ses.some((s) => s.d === 5)))
+  const satInPick = !!cur?.pick.some((o) => o.ses.some((s) => s.d === 5))
+  const newCount = chosen.filter((c) => !subjects.some((s) => s.id === plan.links[c.code] || norm(s.name) === norm(c.name))).length
+
+  return (
+    <div className="grid animate-rise items-start gap-5 pb-24 lg:grid-cols-[21rem_minmax(0,1fr)] lg:pb-0">
+      {/* ───── Panel: materias y preferencias ───── */}
+      <aside className="overflow-hidden rounded-2xl border bg-card lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col">
+        <div className="relative m-2 grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium" role="tablist">
+          <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
+            style={{ transform: `translateX(${panel === "prefs" ? 100 : 0}%)`, transition: `transform .45s ${spring}` }} />
+          {([["materias", "Materias"], ["prefs", "Preferencias"]] as const).map(([v, label]) => (
+            <button key={v} type="button" role="tab" aria-selected={panel === v} onClick={() => setPanel(v)}
+              className={cn("relative flex items-center justify-center gap-1.5 rounded-lg py-2 transition-colors", panel === v ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              {label}
+              {v === "materias" && sel.length > 0 && <span key={sel.length} className="num grid h-5 min-w-5 animate-pop place-items-center rounded-full bg-brand px-1.5 text-[11px] text-white">{sel.length}</span>}
+            </button>
+          ))}
+        </div>
+
+        {panel === "materias" ? (
+          <div key="m" className="flex min-h-0 flex-1 animate-fade-in flex-col px-3 pb-3">
+            {chosen.length > 0 && (
+              <div className="mb-2.5 flex max-h-28 flex-wrap gap-1.5 overflow-auto">
+                {chosen.map((c) => (
+                  <span key={c.code} className="inline-flex max-w-full animate-pop items-center gap-1 rounded-full py-1 pl-2.5 pr-1 text-xs font-medium text-neutral-900" style={{ background: colors[c.code]?.bg }}>
+                    <span className="truncate">{c.name}</span>
+                    <button type="button" onClick={() => toggle(c.code)} aria-label={`Quitar ${c.name}`} className="grid size-5 shrink-0 place-items-center rounded-full transition hover:bg-black/10"><X className="size-3" /></button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <label className="relative block">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar materia o código" type="search"
+                className="h-10 w-full rounded-xl border bg-background pr-3 pl-9 text-sm outline-none transition focus:border-foreground/40" />
+            </label>
+            <div className="mt-2 -mr-1 max-h-[22rem] min-h-0 flex-1 overflow-auto pr-1 lg:max-h-none">
+              {groups.map(([cat, list]) => (
+                <details key={cat} open className="group/cat mt-1">
+                  {groups.length > 1 && (
+                    <summary className="flex cursor-pointer list-none items-center justify-between px-1 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {cat} · {list.length}<ChevronDown className="size-3.5 transition-transform group-open/cat:rotate-180" />
+                    </summary>
+                  )}
+                  <ul key={q} className="stagger">
+                    {list.map((c) => {
+                      const on = sel.includes(c.code)
+                      const virtual = c.groups.every((g) => !g.ses.length)
+                      return (
+                        <li key={c.code}>
+                          <button type="button" onClick={() => toggle(c.code)} aria-pressed={on}
+                            className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-foreground/[0.04] active:scale-[0.99]">
+                            <span className={cn("grid size-5 shrink-0 place-items-center rounded-md border-2 transition duration-300", on ? "scale-110 -rotate-6 border-transparent" : "border-foreground/25")}
+                              style={on ? { background: colors[c.code]?.border } : undefined}>
+                              {on && <Check className="size-3.5 animate-pop text-white" strokeWidth={3} />}
+                            </span>
+                            <span className="min-w-0 flex-1 text-sm leading-snug">{c.name}</span>
+                            <span className="num shrink-0 text-[11px] text-muted-foreground">{virtual ? "virtual" : `${c.groups.length} gr`}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </details>
+              ))}
+              {!groups.length && <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nada coincide con «{q}».</p>}
+            </div>
+            <label className="mt-2 flex cursor-pointer items-center gap-2 truncate border-t px-1 pt-2.5 text-xs text-muted-foreground transition hover:text-foreground">
+              <FileUp className="size-3.5 shrink-0" />
+              <span className="truncate">{reading ? `Leyendo ${reading}…` : <>{plan.file ?? "PDF cargado"} · <u className="underline-offset-2">cambiar</u></>}</span>
+              <input type="file" accept="application/pdf" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = "" }} />
+            </label>
+            {error && <p className="mt-2 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">{error}</p>}
+          </div>
+        ) : (
+          <div key="p" className="animate-fade-in space-y-5 overflow-auto px-4 pt-2 pb-4">
+            <Range label="Salir antes de" value={prefs.end} min={8} max={22} show={timeLabel(prefs.end * 60)} onChange={(end) => setPrefs({ end })} />
+            <Range label="No entrar antes de" value={prefs.start} min={6} max={14} show={timeLabel(prefs.start * 60)} onChange={(start) => setPrefs({ start })} />
+            <div>
+              <p className="mb-2 text-sm">Día libre preferido</p>
+              <div className="relative grid grid-cols-4 rounded-xl bg-muted p-1 text-xs font-medium">
+                <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(25%-0.125rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
+                  style={{ transform: `translateX(${FREE.findIndex(([v]) => v === prefs.free) * 100}%)`, transition: `transform .45s ${spring}` }} />
+                {FREE.map(([v, label]) => (
+                  <button key={v} type="button" aria-pressed={prefs.free === v} onClick={() => setPrefs({ free: v })}
+                    className={cn("relative rounded-lg py-2 transition-colors", prefs.free === v ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
+                ))}
+              </div>
+            </div>
+            <details className="group/w rounded-xl border px-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between py-2.5 text-sm font-medium">
+                Qué pesa más <ChevronDown className="size-4 text-muted-foreground transition-transform group-open/w:rotate-180" />
+              </summary>
+              <div className="space-y-3 pb-3">
+                {WEIGHTS.map(([k, label]) => (
+                  <label key={k} className="grid grid-cols-[1fr_6.5rem] items-center gap-3 text-[13px] text-muted-foreground">
+                    {label}
+                    <input type="range" min={0} max={5} value={prefs.w[k]} onChange={(e) => setPrefs({ w: { ...prefs.w, [k]: Number(e.target.value) } })} className="accent-brand" />
+                  </label>
+                ))}
+              </div>
+            </details>
+            <button type="button" onClick={() => setPrefs(DEFAULT_PREFS)} className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">Restablecer</button>
+          </div>
+        )}
+      </aside>
+
+      {/* ───── Propuestas ───── */}
+      <section className="min-w-0 space-y-4">
+        {!chosen.length ? (
+          <div className="animate-scale-in rounded-2xl border border-dashed bg-card/60 px-6 py-16 text-center">
+            <div className="grad mx-auto mb-4 grid size-12 place-items-center rounded-xl"><Sparkles className="size-5" /></div>
+            <h3 className="font-semibold">Elige las materias que vas a ver</h3>
+            <p className="mx-auto mt-1 max-w-xs text-sm text-muted-foreground">{courses.length} materias en la oferta. Al marcar las tuyas aparece aquí tu mejor semana.</p>
+          </div>
+        ) : !cur ? (
+          <div className="animate-scale-in rounded-2xl border border-dashed bg-card/60 px-6 py-14 text-center">
+            <h3 className="font-semibold">No hay forma de verlas todas sin cruces</h3>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
+              {result.conflicts.length ? "Estas materias chocan en todos sus grupos:" : Object.keys(pins).length ? "Prueba soltando un grupo fijado." : "Prueba quitando una materia."}
+            </p>
+            <div className="mt-3 flex flex-wrap justify-center gap-1.5">
+              {result.conflicts.map(([a, b]) => <span key={`${a}-${b}`} className="rounded-full bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive">{chosen[a].name} × {chosen[b].name}</span>)}
+            </div>
+          </div>
+        ) : (
+          <>
+            <ProposalBar result={result} idx={idx} go={go} prefs={prefs} chosen={chosen} colors={colors} sat={sat} />
+            <Week pick={cur.pick} chosen={chosen} colors={colors} prefs={prefs} sat={sat} lit={lit} setLit={setLit} timeLabel={timeLabel} />
+            <div className="overflow-hidden rounded-2xl border bg-card">
+              <div className="flex items-baseline justify-between px-4 pt-3.5 pb-1">
+                <h3 className="text-sm font-semibold">Grupos de esta propuesta</h3>
+                <span className="text-xs text-muted-foreground">Fija un grupo y lo demás se acomoda</span>
+              </div>
+              <ul className="divide-y">
+                {cur.pick.map((o, ci) => {
+                  const c = chosen[ci]
+                  return (
+                    <li key={c.code} onMouseEnter={() => setLit(ci)} onMouseLeave={() => setLit(null)}
+                      className={cn("grid animate-rise grid-cols-[0.25rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 transition-colors sm:grid-cols-[0.25rem_minmax(0,1fr)_auto] sm:items-center", lit === ci && "bg-foreground/[0.04]")}
+                      style={{ animationDelay: `${ci * 40}ms` }}>
+                      <span className="row-span-2 h-full rounded-full sm:row-span-1" style={{ background: colors[c.code]?.border }} />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{c.name}</p>
+                        <p className="num truncate text-xs text-muted-foreground">
+                          {o.ses.length ? o.ses.map((s) => `${SHORT[s.d]} ${timeLabel(s.s)}–${timeLabel(s.e)}`).join(" · ") : "Virtual · sin horario fijo"}
+                          {o.teacher ? ` · ${o.teacher}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="num text-sm font-semibold">G{o.groups[0]}{o.groups.length > 1 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">o {o.groups.slice(1).join(", ")}</span>}</span>
+                        <span className="relative">
+                          <select value={pins[c.code] ?? ""} onChange={(e) => pin(c.code, e.target.value)} aria-label={`Grupo de ${c.name}`}
+                            className={cn("h-8 max-w-36 appearance-none rounded-lg border pr-7 pl-2.5 text-xs transition", pins[c.code] ? "border-foreground bg-foreground text-background" : "bg-background")}>
+                            <option value="">Automático</option>
+                            {optionsOf(c).map((a) => <option key={a.sig} value={a.sig}>Fijar G{a.groups.join("/")}{a.ses.length ? ` · ${a.ses.map((s) => `${SHORT[s.d]} ${timeLabel(s.s)}`).join(", ")}` : " · virtual"}</option>)}
+                          </select>
+                          {pins[c.code] ? <Lock className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-background" /> : <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />}
+                        </span>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          </>
+        )}
+
+        {cur && (
+          <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex animate-rise items-center gap-3 rounded-2xl border bg-card/90 p-2.5 pl-4 shadow-(--card-shadow) backdrop-blur-xl md:bottom-4">
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              {newCount ? `Crea ${newCount} materia${newCount === 1 ? "" : "s"} y ` : ""}reemplaza sus clases en tu horario.
+              {satInPick && " Las del sábado no se agregan."}
+            </p>
+            <Button onClick={() => onApply(plan, cur.pick.map((opt, ci) => ({ course: chosen[ci], opt })), colors)} className="h-10 shrink-0 rounded-xl px-4">
+              <Check className="size-4" /> Usar este horario
+            </Button>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function Range({ label, value, min, max, show, onChange }: { label: string; value: number; min: number; max: number; show: string; onChange: (v: number) => void }) {
+  return (
+    <label className="block">
+      <span className="mb-2 flex items-center justify-between text-sm">
+        {label}
+        <span key={value} className="num animate-pop rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">{show}</span>
+      </span>
+      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-brand" />
+    </label>
+  )
+}
+
+/* ───────────── Barra de propuestas: número, métricas, flechas y miniaturas ───────────── */
+
+function ProposalBar({ result, idx, go, prefs, chosen, colors, sat }: {
+  result: ReturnType<typeof solve>; idx: number; go: (i: number) => void; prefs: PlanPrefs; chosen: PCourse[]; colors: Record<string, ColorSwatch>; sat: boolean
+}) {
+  const m = result.list[idx].m
+  const dir = useRef({ idx, d: 1 })
+  if (dir.current.idx !== idx) dir.current = { idx, d: idx > dir.current.idx ? 1 : -1 }
+  const stripRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { stripRef.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" }) }, [idx])
+  const pills: [string, "ok" | "no" | ""][] = [
+    [m.gap ? `${hours(m.gap)} de huecos` : "Sin huecos", m.gap ? "no" : "ok"],
+    [`Sales máx. ${Math.floor(m.last / 60)}:${String(m.last % 60).padStart(2, "0")}`, m.last <= prefs.end * 60 ? "ok" : "no"],
+    [m.mon && m.fri ? "Lunes y viernes libres" : m.mon ? "Lunes libre" : m.fri ? "Viernes libre" : "Sin lunes ni viernes libre", m.mon || m.fri ? "ok" : prefs.free === "none" ? "" : "no"],
+    [`${m.days} día${m.days === 1 ? "" : "s"} a la U`, ""],
+  ]
+  const nd = sat ? 6 : 5
+  return (
+    <div className="rounded-2xl border bg-card p-4">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <div className="flex items-baseline gap-2">
+          <span key={idx} className="num inline-block text-5xl leading-none font-semibold tracking-tighter"
+            style={{ animation: `${dir.current.d < 0 ? "drop" : "rise"} .45s ${spring} both` }}>
+            {String(idx + 1).padStart(2, "0")}
+          </span>
+          <span className="text-xs leading-tight text-muted-foreground">de {result.list.length}{result.count > result.list.length ? " mejores" : ""}<br />propuestas</span>
+        </div>
+        <div key={idx} className="stagger flex flex-1 flex-wrap gap-1.5">
+          {pills.map(([t, st]) => (
+            <span key={t} className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs font-medium">
+              <span className={cn("size-1.5 rounded-full", st === "ok" ? "bg-emerald-500" : st === "no" ? "bg-amber-500" : "bg-muted-foreground/50")} />{t}
+            </span>
+          ))}
+        </div>
+        <div className="ml-auto flex gap-1.5">
+          {[[-1, ArrowLeft, "Anterior"], [1, ArrowRight, "Siguiente"]].map(([d, Icon, label]) => {
+            const I = Icon as typeof ArrowLeft
+            const next = idx + (d as number)
+            return (
+              <button key={label as string} type="button" onClick={() => go(next)} disabled={next < 0 || next >= result.list.length} aria-label={label as string}
+                className="grid size-10 place-items-center rounded-full border transition duration-300 hover:bg-foreground hover:text-background active:scale-90 disabled:pointer-events-none disabled:opacity-30">
+                <I className="size-4" />
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      {result.list.length > 1 && (
+        <div ref={stripRef} className="no-scrollbar -mx-1 mt-3.5 flex gap-2 overflow-x-auto border-t px-1 pt-3.5">
+          {result.list.slice(0, 30).map((p, i) => (
+            <button key={p.pick.map((o) => o.sig).join("#")} type="button" onClick={() => go(i)} aria-current={i === idx} aria-label={`Propuesta ${i + 1}`}
+              className={cn("flex shrink-0 animate-pop flex-col items-center gap-1 rounded-xl border p-1.5 transition duration-300 hover:-translate-y-0.5", i === idx ? "border-foreground/60 bg-foreground/[0.04]" : "border-transparent")}
+              style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}>
+              <svg width={58} height={38} viewBox={`0 0 ${nd * 12} 38`} className="rounded-md bg-muted/60">
+                {p.pick.flatMap((o, ci) => o.ses.map((s, k) => (
+                  <rect key={`${ci}-${k}`} x={s.d * 12 + 1.5} y={((s.s - 360) / 60) * 2.4 + 1} width={9} height={Math.max(2, ((s.e - s.s) / 60) * 2.4 - 1)} rx={1.5} fill={colors[chosen[ci].code]?.bg} />
+                )))}
+              </svg>
+              <span className="num text-[10px] text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ───────────── Vista previa de la semana ───────────── */
+
+function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
+  pick: Opt[]; chosen: PCourse[]; colors: Record<string, ColorSwatch>; prefs: PlanPrefs; sat: boolean; lit: number | null; setLit: (i: number | null) => void; timeLabel: (m: number) => string
+}) {
+  // rango fijo según todas las opciones elegibles: al pasar de propuesta la cuadrícula no «salta»
+  const all = chosen.flatMap((c) => c.groups.flatMap((g) => g.ses))
+  const h0 = Math.min(...all.map((s) => Math.floor(s.s / 60)), 7)
+  const h1 = Math.max(...all.map((s) => Math.ceil(s.e / 60)), h0 + 6)
+  const nd = sat ? 6 : 5
+  const y = (min: number) => ((min - h0 * 60) / 60) * PX
+  const byDay = Array.from({ length: nd }, (_, d) => pick.flatMap((o, ci) => o.ses.filter((s) => s.d === d).map((s, k) => ({ s, ci, k }))).sort((a, b) => a.s.s - b.s.s))
+
+  return (
+    <div className="overflow-x-auto overflow-y-hidden rounded-2xl border bg-card">
+      <div className="min-w-[34rem] pb-2">
+        <div className="flex px-1 pt-2.5 pb-2">
+          <div className="w-12 shrink-0" />
+          {byDay.map((list, d) => (
+            <div key={d} className="flex-1 text-center">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{SHORT[d]}</span>
+              <span className={cn("block h-3.5 text-[10px] font-semibold uppercase tracking-wider text-brand transition-opacity duration-500", list.length && "opacity-0")}>libre</span>
+            </div>
+          ))}
+        </div>
+        <div className="relative flex border-t" style={{ height: (h1 - h0) * PX + 12 }}>
+          <div className="relative w-12 shrink-0">
+            {Array.from({ length: h1 - h0 + 1 }, (_, i) => (
+              <span key={i} className="num absolute right-2.5 text-[10px] text-muted-foreground/80" style={{ top: i * PX - 6 + 6 }}>{timeLabel((h0 + i) * 60)}</span>
+            ))}
+          </div>
+          {byDay.map((list, d) => {
+            const gaps: { s: number; e: number }[] = []
+            let end = -1
+            for (const { s } of list) { if (end >= 0 && s.s > end) gaps.push({ s: end, e: s.s }); end = Math.max(end, s.e) }
+            return (
+              <div key={d} className="relative flex-1 border-l border-border/50">
+                {Array.from({ length: h1 - h0 + 1 }, (_, i) => <div key={i} className="absolute inset-x-0 border-t border-dashed border-border/40" style={{ top: i * PX + 6 }} />)}
+                {!list.length && (
+                  <div aria-hidden className="absolute inset-1.5 grid animate-fade-in place-items-center rounded-xl bg-brand/[0.05]">
+                    <span className="text-3xl font-semibold tracking-[0.2em] text-brand/25 uppercase [writing-mode:vertical-rl] rotate-180">Libre</span>
+                  </div>
+                )}
+                {gaps.map((g) => (
+                  <div key={g.s} className="absolute inset-x-1.5 grid animate-fade-in place-items-center rounded-lg border border-dashed border-amber-500/60 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                    style={{ top: y(g.s) + 6 + 2, height: y(g.e) - y(g.s) - 4, background: "repeating-linear-gradient(-45deg,transparent 0 5px,color-mix(in oklab,var(--color-amber-500) 12%,transparent) 5px 10px)" }}>
+                    <span className="num">Hueco {hours(g.e - g.s)}</span>
+                  </div>
+                ))}
+                {list.map(({ s, ci, k }, i) => {
+                  const c = chosen[ci], col = colors[c.code]
+                  const h = y(s.e) - y(s.s) - 3
+                  return (
+                    <div key={`${ci}-${k}`} onMouseEnter={() => setLit(ci)} onMouseLeave={() => setLit(null)}
+                      className={cn("absolute inset-x-1.5 z-[1] animate-pop overflow-hidden rounded-lg py-1.5 pr-2 pl-3 text-left text-neutral-900 shadow-[inset_3px_0_0_var(--c)] transition duration-300",
+                        lit !== null && (lit === ci ? "z-10 scale-[1.04]" : "opacity-40 saturate-50"))}
+                      style={{ "--c": col?.border, background: col?.bg, top: y(s.s) + 6 + 1, height: h, animationDelay: `${(d * 3 + i) * 35}ms`, viewTransitionName: `pv-${ci}-${k}` } as React.CSSProperties}>
+                      <p className="line-clamp-2 text-[11px] leading-tight font-semibold lg:text-xs">{c.name}</p>
+                      {h > 44 && <p className="num mt-0.5 text-[10px] opacity-70">G{pick[ci].groups[0]} · {timeLabel(s.s)}</p>}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+          {prefs.end > h0 && prefs.end < h1 && (
+            <div aria-hidden className="pointer-events-none absolute right-0 left-12 z-[5] border-t-2 border-dashed border-brand/70 transition-[top] duration-500" style={{ top: y(prefs.end * 60) + 6, viewTransitionName: "pv-end" }}>
+              <span className="num absolute -top-2.5 right-1.5 rounded-full bg-brand px-2 py-px text-[10px] font-semibold text-white">{timeLabel(prefs.end * 60)}</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
