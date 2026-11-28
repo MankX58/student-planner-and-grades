@@ -311,7 +311,7 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
                   {cat}<span className="num">{list.length}</span>
                 </h4>
               )}
-              <ul>
+              <ul className="space-y-0.5">
                 {list.map((c) => {
                   const on = sel.includes(c.code)
                   const virtual = c.groups.every((g) => !g.ses.length)
@@ -319,12 +319,12 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
                   return (
                     <li key={c.code}>
                       <button type="button" onClick={() => toggle(c.code)} aria-pressed={on}
-                        className={cn("flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-200 lg:min-h-0 lg:py-2", on ? "bg-foreground/[0.05]" : "hover:bg-foreground/[0.04]")}>
-                        <span className={cn("grid size-6 shrink-0 place-items-center rounded-md border-2 transition-colors duration-200 lg:size-5", on ? "border-transparent" : "border-foreground/25")}
+                        className={cn("flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-200 hover:bg-foreground/[0.04] active:bg-foreground/[0.06] lg:min-h-0 lg:py-2")}>
+                        <span className={cn("grid size-6 shrink-0 place-items-center rounded-full border-2 transition-colors duration-200 lg:size-5", on ? "border-transparent" : "border-foreground/25")}
                           style={on ? { background: col?.border } : undefined}>
                           {on && <Check className="size-3.5 text-white" strokeWidth={3} />}
                         </span>
-                        <span className="min-w-0 flex-1 text-[15px] leading-snug lg:text-sm">{c.name}</span>
+                        <span className={cn("min-w-0 flex-1 text-[15px] leading-snug lg:text-sm", on ? "font-medium text-foreground" : "text-foreground/85")}>{c.name}</span>
                         {virtual && <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">Virtual</span>}
                       </button>
                     </li>
@@ -396,6 +396,7 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
             {/* una sola tarjeta: qué propuesta es, sus datos clave y la semana */}
             <div className="overflow-hidden rounded-2xl border bg-card">
               <ProposalHeader result={result} idx={idx} go={go} prefs={prefs} timeLabel={timeLabel} onApply={apply} />
+              {result.list.length > 1 && <Strip result={result} idx={idx} go={go} chosen={chosen} colors={colors} sat={sat} timeLabel={timeLabel} />}
               <div {...swipe} className="touch-pan-y border-t">
                 <div style={{ transform: `translateX(${drag}px)`, transition: drag ? "none" : `transform .35s ${spring}` }}>
                   <Week pick={cur.pick} chosen={chosen} colors={colors} prefs={prefs} sat={sat} lit={lit ?? sheet} setLit={setLit} onPick={setSheet} timeLabel={timeLabel} />
@@ -403,7 +404,7 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
               </div>
             </div>
             <p className="text-center text-xs text-muted-foreground">
-              {result.list.length > 1 && <span className="lg:hidden">Desliza para ver otra propuesta · </span>}Toca una clase para cambiar su grupo
+              {result.list.length > 1 && <span className="lg:hidden">Desliza la semana o toca una miniatura · </span>}Toca una clase para cambiar su grupo
             </p>
 
             {/* la lista final (lo que vas a inscribir): una línea por materia */}
@@ -540,7 +541,8 @@ function Chip({ label, value, options, onChange }: { label: string; value: strin
       <span className="text-muted-foreground">{label}</span>
       <span className="font-medium">{options.find(([v]) => v === value)?.[1]}</span>
       <ChevronDown className="pointer-events-none absolute right-3 size-3.5 text-muted-foreground" />
-      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer opacity-0">
+      {/* la lista que abre el sistema toma estos colores: sin ellos salía blanca con texto claro en modo oscuro */}
+      <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 cursor-pointer bg-popover text-popover-foreground opacity-0 [&>option]:bg-popover [&>option]:text-popover-foreground">
         {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </label>
@@ -601,6 +603,45 @@ function ProposalHeader({ result, idx, go, prefs, timeLabel, onApply }: {
           <Check className="size-4" /> Usar este horario
         </Button>
       </div>
+    </div>
+  )
+}
+
+/* ───────────── Vista previa de las propuestas: miniaturas de la semana para saltar a cualquiera ─────────────
+ * Móvil: fila deslizable con «imán» (scroll-snap) y tarjetas un poco más grandes para el dedo.
+ * PC: la misma fila, más compacta; la actual siempre queda a la vista. */
+
+function Strip({ result, idx, go, chosen, colors, sat, timeLabel }: {
+  result: ReturnType<typeof solve>; idx: number; go: (i: number) => void; chosen: PCourse[]; colors: Record<string, ColorSwatch>; sat: boolean; timeLabel: (m: number) => string
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = ref.current, el = strip?.querySelector<HTMLElement>("[aria-selected=true]")
+    if (strip && el) strip.scrollTo({ left: el.offsetLeft - strip.clientWidth / 2 + el.clientWidth / 2, behavior: "smooth" })
+  }, [idx])
+  const nd = sat ? 6 : 5
+  // la miniatura usa el mismo rango de horas que la semana: así las clases llenan el recuadro
+  const all = chosen.flatMap((c) => c.groups.flatMap((g) => g.ses))
+  const h0 = Math.min(...all.map((s) => Math.floor(s.s / 60)), 7), h1 = Math.max(...all.map((s) => Math.ceil(s.e / 60)), h0 + 6)
+  const k = 36 / (h1 - h0)
+  return (
+    <div ref={ref} role="listbox" aria-label="Propuestas" className="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-2 overflow-x-auto border-t px-4 py-3">
+      {result.list.slice(0, 30).map((p, i) => (
+        <button key={p.pick.map((o) => o.sig).join("#")} type="button" role="option" aria-selected={i === idx} onClick={() => go(i)}
+          aria-label={`Propuesta ${i + 1}: ${i === 0 ? "la mejor" : diffTrait(p, result.list[0], timeLabel)}`}
+          className={cn("flex w-[5.25rem] shrink-0 snap-start flex-col gap-1.5 rounded-xl p-1.5 text-left transition-colors duration-200 lg:w-[4.75rem]",
+            i === idx ? "bg-foreground/[0.06] ring-1 ring-foreground/30" : "hover:bg-foreground/[0.04]")}>
+          <svg viewBox={`0 0 ${nd * 12} 40`} className="h-auto w-full rounded-md bg-muted" aria-hidden>
+            {p.pick.flatMap((o, ci) => o.ses.map((s, j) => (
+              <rect key={`${ci}-${j}`} x={s.d * 12 + 1.5} y={(s.s / 60 - h0) * k + 2} width={9} height={Math.max(2, ((s.e - s.s) / 60) * k - 1)} rx={1.5} fill={colors[chosen[ci].code]?.bg} />
+            )))}
+          </svg>
+          <span className="flex gap-1 px-0.5 text-[11px] leading-tight">
+            <span className={cn("num font-semibold", i === idx ? "text-foreground" : "text-muted-foreground")}>{i + 1}</span>
+            <span className={cn("line-clamp-2", i === idx ? "text-foreground" : "text-muted-foreground")}>{i === 0 ? "La mejor" : diffTrait(p, result.list[0], timeLabel)}</span>
+          </span>
+        </button>
+      ))}
     </div>
   )
 }
