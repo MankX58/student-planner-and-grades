@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useSheetBack } from "@/lib/use-sheet-back"
 import { Button } from "@/components/ui/button"
 import { COLORS_PALETTE, type ClassSession, type ColorSwatch, type Subject } from "@/lib/horario-data"
-import { DEFAULT_PREFS, optionsOf, parseSchedule, readPdf, solve, type FreeDay, type Opt, type PCourse, type PlanPrefs, type SavedPlan, type WeightKey } from "@/lib/schedule-planner"
+import { DEFAULT_PREFS, clash, optionsOf, parseSchedule, readPdf, solve, type FreeDay, type Opt, type PCourse, type PlanPrefs, type SavedPlan, type WeightKey } from "@/lib/schedule-planner"
 import { cn } from "@/lib/utils"
 
 const SHORT = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"]
@@ -16,6 +16,8 @@ const WEIGHTS: [WeightKey, string][] = [["gap", "Evitar huecos"], ["late", "Sali
 const spring = "cubic-bezier(.34,1.4,.5,1)"
 const PX = 40 // px por hora en la vista previa
 const norm = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+/** Vibración muy corta al elegir o cambiar de propuesta (solo donde el teléfono la permite). */
+const buzz = () => { try { navigator.vibrate?.(8) } catch {} }
 const hours = (min: number) => { const h = min / 60; return `${Number.isInteger(h) ? h : h.toFixed(1)} h` }
 
 export type PlanPick = { course: PCourse; opt: Opt }
@@ -170,10 +172,11 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
   })
 
   const toggle = (code: string) => {
+    buzz()
     if (sel.includes(code)) { const { [code]: _p, ...rest } = pins; set({ sel: sel.filter((k) => k !== code), pins: rest }) }
     else set({ sel: [...sel, code] })
   }
-  const pin = (code: string, sig: string) => { const { [code]: _p, ...rest } = pins; set({ pins: sig ? { ...rest, [code]: sig } : rest }) }
+  const pin = (code: string, sig: string) => { buzz(); const { [code]: _p, ...rest } = pins; set({ pins: sig ? { ...rest, [code]: sig } : rest }) }
 
   // lista de materias por categoría, con búsqueda sin tildes
   const groups = useMemo(() => {
@@ -201,17 +204,32 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
   useSheetBack(prefsOpen, () => setPrefsOpen(false))
   useEffect(() => { if (!sel.length) setStep("elegir") }, [sel.length])
 
-  // deslizar la semana a los lados = cambiar de propuesta
+  // deslizar la semana a los lados = cambiar de propuesta. La semana sigue al dedo (con resistencia en los extremos) para que se sienta física.
   const touch = useRef<{ x: number; y: number } | null>(null)
+  const [drag, setDrag] = useState(0)
   const swipe = {
     onTouchStart: (e: React.TouchEvent) => { touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY } },
+    onTouchMove: (e: React.TouchEvent) => {
+      const t = touch.current
+      if (!t) return
+      const dx = e.touches[0].clientX - t.x, dy = e.touches[0].clientY - t.y
+      if (Math.abs(dx) < Math.abs(dy)) return
+      const edge = (dx > 0 && idx === 0) || (dx < 0 && idx >= result.list.length - 1)
+      setDrag(dx * (edge ? 0.12 : 0.35))
+    },
     onTouchEnd: (e: React.TouchEvent) => {
       const t = touch.current; touch.current = null
+      setDrag(0)
       if (!t) return
       const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(idx + (dx < 0 ? 1 : -1))
+      const next = idx + (dx < 0 ? 1 : -1)
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && next >= 0 && next < result.list.length) { buzz(); go(next) }
     },
   }
+
+  // tocar una clase (o «Cambiar» en la lista) abre sus grupos para elegir uno
+  const [sheet, setSheet] = useState<number | null>(null)
+  useSheetBack(sheet !== null, () => setSheet(null))
   const prefsSummary = `Salir ${timeLabel(prefs.end * 60)} · ${FREE.find(([v]) => v === prefs.free)?.[1]}`
 
   const prefsUI = (
@@ -248,6 +266,21 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
 
   return (
     <div className="grid animate-rise items-start gap-5 pb-24 lg:grid-cols-[21rem_minmax(0,1fr)] lg:pb-0">
+      {/* Móvil y tablet: los dos pasos siempre a la vista (y a un toque), fijos bajo la barra superior */}
+      <div className="sticky top-[var(--appbar-h)] z-30 -mx-1 -mb-2 bg-background/95 px-1 py-2 backdrop-blur-xl lg:hidden">
+        <div className="relative grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium" role="tablist" aria-label="Pasos">
+          <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
+            style={{ transform: `translateX(${step === "ver" ? 100 : 0}%)`, transition: `transform .45s ${spring}` }} />
+          {([["elegir", "Materias", sel.length], ["ver", "Propuestas", cur ? result.list.length : 0]] as const).map(([v, label, n]) => (
+            <button key={v} type="button" role="tab" aria-selected={step === v} onClick={() => goStep(v)} disabled={v === "ver" && !sel.length}
+              className={cn("relative flex h-10 items-center justify-center gap-1.5 rounded-lg transition-colors disabled:opacity-40", step === v ? "text-foreground" : "text-muted-foreground")}>
+              {label}
+              {n > 0 && <span key={n} className={cn("num grid h-5 min-w-5 animate-pop place-items-center rounded-full px-1.5 text-[11px]", v === "elegir" ? "bg-brand text-white" : "bg-foreground/10")}>{n}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* ───── Panel: materias y preferencias (en móvil: paso «elegir», a pantalla completa sin scroll anidado) ───── */}
       <aside className={cn("rounded-2xl border bg-card lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col lg:overflow-hidden", step === "ver" && "max-lg:hidden")}>
         <div className="relative m-3 mb-1 grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium max-lg:hidden" role="tablist">
@@ -264,7 +297,7 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
 
         <div className={cn("flex min-h-0 flex-1 animate-fade-in flex-col", panel === "prefs" && "lg:hidden")}>
           {/* en móvil el buscador se queda pegado bajo la barra superior mientras recorres la lista */}
-          <div className="space-y-2.5 rounded-t-2xl bg-card px-4 pt-4 pb-2 max-lg:sticky max-lg:top-[var(--appbar-h)] max-lg:z-20 lg:pt-3">
+          <div className="space-y-2.5 rounded-t-2xl bg-card px-4 pt-4 pb-2 max-lg:sticky max-lg:top-[calc(var(--appbar-h)+4rem)] max-lg:z-20 lg:pt-3">
             <p className="text-sm text-muted-foreground lg:hidden">Marca las materias que vas a ver este semestre.</p>
             <label className="relative block">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -333,6 +366,11 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
         <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 -mt-2 md:bottom-4 lg:hidden">
           <button type="button" onClick={() => goStep("ver")} disabled={!sel.length}
             className="flex h-16 w-full animate-rise items-center gap-3 rounded-2xl bg-foreground pr-4 pl-5 text-left text-background shadow-lg shadow-black/25 transition active:scale-[0.98] disabled:opacity-60">
+            {chosen.length > 0 && (
+              <span aria-hidden className="flex shrink-0 -space-x-1.5">
+                {chosen.slice(0, 6).map((c) => <span key={c.code} className="size-4 animate-pop rounded-full ring-2 ring-foreground" style={{ background: colors[c.code]?.bg }} />)}
+              </span>
+            )}
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold">{sel.length ? `${sel.length} materia${sel.length === 1 ? "" : "s"} elegida${sel.length === 1 ? "" : "s"}` : "Elige al menos una materia"}</span>
               <span className="block truncate text-xs opacity-70">
@@ -346,20 +384,14 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
 
       {/* ───── Propuestas (en móvil: paso «ver») ───── */}
       <section className={cn("min-w-0 space-y-4", step === "elegir" && "max-lg:hidden")}>
-        {/* Móvil: volver a las materias y abrir preferencias */}
-        <div className="flex items-center gap-2 lg:hidden">
-          <button type="button" onClick={() => goStep("elegir")}
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border bg-card pr-4 pl-3 text-sm font-medium transition active:scale-95">
-            <ArrowLeft className="size-4" /> Materias
-            <span className="num grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[11px] text-white">{sel.length}</span>
-          </button>
+        {/* Móvil: preferencias a un toque, con su resumen a la vista */}
+        <div className="lg:hidden">
           <button type="button" onClick={() => setPrefsOpen(true)}
-            className="ml-auto flex h-11 min-w-0 items-center gap-2 rounded-full border bg-card pr-4 pl-3 text-left transition active:scale-95">
+            className="flex h-12 w-full items-center gap-3 rounded-2xl border bg-card px-4 text-left transition active:scale-[0.99]">
             <SlidersHorizontal className="size-4 shrink-0 text-brand" />
-            <span className="min-w-0 leading-tight">
-              <span className="block text-sm font-medium">Preferencias</span>
-              <span className="num block truncate text-[10px] text-muted-foreground">{prefsSummary}</span>
-            </span>
+            <span className="text-sm font-medium">Preferencias</span>
+            <span className="num ml-auto truncate text-xs text-muted-foreground">{prefsSummary}</span>
+            <ChevronDown className="size-4 shrink-0 -rotate-90 text-muted-foreground" />
           </button>
         </div>
 
@@ -386,8 +418,12 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
           <>
             <ProposalBar result={result} idx={idx} go={go} prefs={prefs} chosen={chosen} colors={colors} sat={sat} />
             <div {...swipe} className="touch-pan-y">
-              <Week pick={cur.pick} chosen={chosen} colors={colors} prefs={prefs} sat={sat} lit={lit} setLit={setLit} timeLabel={timeLabel} />
-              {result.list.length > 1 && <p className="mt-2 text-center text-[11px] text-muted-foreground sm:hidden">Desliza la semana para ver otra propuesta · toca una clase para resaltarla</p>}
+              <div style={{ transform: `translateX(${drag}px)`, transition: drag ? "none" : `transform .4s ${spring}` }}>
+                <Week pick={cur.pick} chosen={chosen} colors={colors} prefs={prefs} sat={sat} lit={lit ?? sheet} setLit={setLit} onPick={setSheet} timeLabel={timeLabel} />
+              </div>
+              <p className="mt-2 text-center text-[11px] text-muted-foreground lg:hidden">
+                {result.list.length > 1 && <span className="sm:hidden">Desliza para ver otra propuesta · </span>}Toca una clase para cambiar su grupo
+              </p>
             </div>
             <div className="overflow-hidden rounded-2xl border bg-card">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-4 pt-3.5 pb-1">
@@ -411,8 +447,12 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="num shrink-0 text-sm font-semibold">G{o.groups[0]}{o.groups.length > 1 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">o {o.groups.slice(1).join(", ")}</span>}</span>
-                        <span className="relative max-sm:flex-1">
-                          {/* en el teléfono abre el selector nativo del sistema: más cómodo que un menú propio */}
+                        {/* en el teléfono: un botón que abre la hoja con los grupos (horarios a la vista y si encajan) */}
+                        <button type="button" onClick={() => setSheet(ci)}
+                          className={cn("flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border text-sm font-medium transition active:scale-[0.98] sm:hidden", pins[c.code] && "border-foreground bg-foreground text-background")}>
+                          {pins[c.code] ? <><Lock className="size-3.5" /> Fijado</> : "Cambiar grupo"}
+                        </button>
+                        <span className="relative max-sm:hidden">
                           <select value={pins[c.code] ?? ""} onChange={(e) => pin(c.code, e.target.value)} aria-label={`Grupo de ${c.name}`}
                             className={cn("h-10 w-full appearance-none rounded-lg border pr-8 pl-3 text-sm transition sm:h-8 sm:max-w-36 sm:pl-2.5 sm:text-xs", pins[c.code] ? "border-foreground bg-foreground text-background" : "bg-background")}>
                             <option value="">Grupo automático</option>
@@ -441,6 +481,55 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
           </div>
         )}
       </section>
+
+      {/* Grupos de una materia: cada opción con sus horas y si encaja con el resto de esta propuesta */}
+      <Dialog open={sheet !== null && !!cur && !!chosen[sheet]} onOpenChange={(o) => !o && setSheet(null)}>
+        <DialogContent className="gap-4 sm:max-w-md">
+          {sheet !== null && cur && chosen[sheet] && (() => {
+            const c = chosen[sheet], now = cur.pick[sheet]
+            const others = cur.pick.map((o, i) => ({ o, i })).filter((x) => x.i !== sheet)
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2.5 pr-6">
+                    <span className="size-3.5 shrink-0 rounded" style={{ background: colors[c.code]?.border }} />{c.name}
+                  </DialogTitle>
+                  <DialogDescription>Elige el grupo que prefieras; lo demás se reacomoda solo.</DialogDescription>
+                </DialogHeader>
+                <ul className="-mx-1 max-h-[55dvh] space-y-2 overflow-auto px-1">
+                  {optionsOf(c).map((a, i) => {
+                    const isNow = a.sig === now.sig
+                    const hits = others.filter((x) => clash(a, x.o))
+                    const blocked = hits.filter((x) => pins[chosen[x.i].code])
+                    return (
+                      <li key={a.sig} className="animate-rise" style={{ animationDelay: `${i * 40}ms` }}>
+                        <button type="button" onClick={() => { pin(c.code, a.sig); setSheet(null) }}
+                          className={cn("w-full rounded-xl border p-3.5 text-left transition active:scale-[0.99]", isNow ? "border-foreground/50 bg-foreground/[0.04]" : "hover:bg-foreground/[0.03]")}>
+                          <span className="flex items-center justify-between gap-3">
+                            <span className="num font-semibold">G{a.groups.join(" / ")}</span>
+                            {isNow ? <span className="flex items-center gap-1 text-xs font-medium text-brand"><Check className="size-3.5" />{pins[c.code] ? "Fijado" : "En esta propuesta"}</span>
+                              : blocked.length ? <span className="text-right text-xs text-destructive">Choca con {chosen[blocked[0].i].name} (fijada)</span>
+                              : hits.length ? <span className="text-right text-xs text-amber-600 dark:text-amber-400">Mueve {hits.length === 1 ? chosen[hits[0].i].name : `${hits.length} materias`}</span>
+                              : <span className="text-xs text-emerald-600 dark:text-emerald-400">Encaja</span>}
+                          </span>
+                          <span className="mt-2.5 flex flex-wrap gap-1.5">
+                            {a.ses.length ? a.ses.map((s) => <span key={`${s.d}${s.s}`} className="num rounded-md bg-muted px-2 py-1 text-xs">{SHORT[s.d]} {timeLabel(s.s)}–{timeLabel(s.e)}</span>)
+                              : <span className="text-xs text-muted-foreground">Virtual · sin horario fijo</span>}
+                          </span>
+                          {a.teacher && <span className="mt-2 block truncate text-xs text-muted-foreground">{a.teacher}</span>}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+                {pins[c.code] && (
+                  <Button variant="outline" onClick={() => { pin(c.code, ""); setSheet(null) }} className="h-11 w-full rounded-xl">Volver a grupo automático</Button>
+                )}
+              </>
+            )
+          })()}
+        </DialogContent>
+      </Dialog>
 
       {/* Móvil: preferencias en una hoja inferior; los cambios se ven al instante detrás */}
       <Dialog open={prefsOpen} onOpenChange={setPrefsOpen}>
@@ -553,8 +642,9 @@ function ProposalBar({ result, idx, go, prefs, chosen, colors, sat }: {
 
 /* ───────────── Vista previa de la semana ───────────── */
 
-function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
-  pick: Opt[]; chosen: PCourse[]; colors: Record<string, ColorSwatch>; prefs: PlanPrefs; sat: boolean; lit: number | null; setLit: (i: number | null) => void; timeLabel: (m: number) => string
+function Week({ pick, chosen, colors, prefs, sat, lit, setLit, onPick, timeLabel }: {
+  pick: Opt[]; chosen: PCourse[]; colors: Record<string, ColorSwatch>; prefs: PlanPrefs; sat: boolean; lit: number | null; setLit: (i: number | null) => void
+  onPick: (ci: number) => void; timeLabel: (m: number) => string
 }) {
   // rango fijo según todas las opciones elegibles: al pasar de propuesta la cuadrícula no «salta»
   const all = chosen.flatMap((c) => c.groups.flatMap((g) => g.ses))
@@ -612,8 +702,9 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
                   const h = y(s.e) - y(s.s) - 3
                   return (
                     <div key={`${ci}-${k}`} onPointerEnter={(e) => e.pointerType === "mouse" && setLit(ci)} onPointerLeave={(e) => e.pointerType === "mouse" && setLit(null)}
-                      onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== "mouse") setLit(lit === ci ? null : ci) }}
-                      className={cn("absolute inset-x-0.5 z-[1] animate-pop overflow-hidden rounded-lg py-1 pr-1 pl-2 text-left sm:inset-x-1.5 sm:py-1.5 sm:pr-2 sm:pl-3 text-neutral-900 shadow-[inset_3px_0_0_var(--c)] transition duration-300",
+                      onClick={() => onPick(ci)} role="button" tabIndex={0} aria-label={`${c.name}: cambiar grupo`}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(ci) } }}
+                      className={cn("absolute inset-x-0.5 z-[1] animate-pop cursor-pointer overflow-hidden rounded-lg active:scale-95 py-1 pr-1 pl-2 text-left sm:inset-x-1.5 sm:py-1.5 sm:pr-2 sm:pl-3 text-neutral-900 shadow-[inset_3px_0_0_var(--c)] transition duration-300",
                         lit !== null && (lit === ci ? "z-10 scale-[1.04]" : "opacity-40 saturate-50"))}
                       style={{ "--c": col?.border, background: col?.bg, top: y(s.s) + 6 + 1, height: h, animationDelay: `${(d * 3 + i) * 35}ms`, viewTransitionName: `pv-${ci}-${k}` } as React.CSSProperties}>
                       <p className="line-clamp-3 text-[10px] leading-tight font-semibold sm:line-clamp-2 sm:text-[11px] lg:text-xs">{c.name}</p>
