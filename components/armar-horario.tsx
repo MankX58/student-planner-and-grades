@@ -2,7 +2,9 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
-import { ArrowLeft, ArrowRight, Check, ChevronDown, FileUp, Lock, Search, Sparkles } from "lucide-react"
+import { ArrowLeft, ArrowRight, Check, ChevronDown, FileUp, Lock, Search, SlidersHorizontal, Sparkles } from "lucide-react"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { useSheetBack } from "@/lib/use-sheet-back"
 import { Button } from "@/components/ui/button"
 import { COLORS_PALETTE, type ClassSession, type ColorSwatch, type Subject } from "@/lib/horario-data"
 import { DEFAULT_PREFS, optionsOf, parseSchedule, readPdf, solve, type FreeDay, type Opt, type PCourse, type PlanPrefs, type SavedPlan, type WeightKey } from "@/lib/schedule-planner"
@@ -91,7 +93,7 @@ function Upload({ reading, error, onFile, onClose, hasClasses }: { reading: stri
             <span className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-foreground px-5 text-sm font-semibold text-background transition group-hover:opacity-90 group-active:scale-[0.97]">
               <FileUp className="size-4" /> Elegir PDF
             </span>
-            <p className="mt-3 text-xs text-muted-foreground">o arrástralo aquí · se lee en tu dispositivo, no se sube a ningún lado</p>
+            <p className="mt-3 text-xs text-muted-foreground"><span className="pointer-coarse:hidden">o arrástralo aquí · </span>se lee en tu dispositivo, no se sube a ningún lado</p>
           </>
         )}
       </label>
@@ -190,11 +192,65 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
   const satInPick = !!cur?.pick.some((o) => o.ses.some((s) => s.d === 5))
   const newCount = chosen.filter((c) => !subjects.some((s) => s.id === plan.links[c.code] || norm(s.name) === norm(c.name))).length
 
+  // ── Móvil y tablet: dos pasos (elegir materias → ver propuestas); en escritorio se ve todo a la vez ──
+  const narrow = useNarrow()
+  const [step, setStep] = useState<"elegir" | "ver">(() => (sel.length ? "ver" : "elegir"))
+  const goStep = (s: "elegir" | "ver") => { setStep(s); window.scrollTo({ top: 0, behavior: "smooth" }) }
+  useSheetBack(narrow && step === "ver", () => setStep("elegir")) // «Atrás» del teléfono vuelve a la lista de materias
+  const [prefsOpen, setPrefsOpen] = useState(false)
+  useSheetBack(prefsOpen, () => setPrefsOpen(false))
+  useEffect(() => { if (!sel.length) setStep("elegir") }, [sel.length])
+
+  // deslizar la semana a los lados = cambiar de propuesta
+  const touch = useRef<{ x: number; y: number } | null>(null)
+  const swipe = {
+    onTouchStart: (e: React.TouchEvent) => { touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY } },
+    onTouchEnd: (e: React.TouchEvent) => {
+      const t = touch.current; touch.current = null
+      if (!t) return
+      const dx = e.changedTouches[0].clientX - t.x, dy = e.changedTouches[0].clientY - t.y
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(idx + (dx < 0 ? 1 : -1))
+    },
+  }
+  const prefsSummary = `Salir ${timeLabel(prefs.end * 60)} · ${FREE.find(([v]) => v === prefs.free)?.[1]}`
+
+  const prefsUI = (
+    <div className="space-y-6">
+      <Range label="Salir antes de" value={prefs.end} min={8} max={22} show={timeLabel(prefs.end * 60)} onChange={(end) => setPrefs({ end })} />
+      <Range label="No entrar antes de" value={prefs.start} min={6} max={14} show={timeLabel(prefs.start * 60)} onChange={(start) => setPrefs({ start })} />
+      <div>
+        <p className="mb-2 text-sm">Día libre preferido</p>
+        <div className="relative grid grid-cols-4 rounded-xl bg-muted p-1 text-xs font-medium">
+          <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(25%-0.125rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
+            style={{ transform: `translateX(${FREE.findIndex(([v]) => v === prefs.free) * 100}%)`, transition: `transform .45s ${spring}` }} />
+          {FREE.map(([v, label]) => (
+            <button key={v} type="button" aria-pressed={prefs.free === v} onClick={() => setPrefs({ free: v })}
+              className={cn("relative h-10 rounded-lg transition-colors lg:h-9", prefs.free === v ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
+          ))}
+        </div>
+      </div>
+      <details className="group/w rounded-xl border px-3">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between text-sm font-medium">
+          Qué pesa más <ChevronDown className="size-4 text-muted-foreground transition-transform group-open/w:rotate-180" />
+        </summary>
+        <div className="space-y-4 pb-3">
+          {WEIGHTS.map(([k, label]) => (
+            <label key={k} className="grid grid-cols-[1fr_7rem] items-center gap-3 text-[13px] text-muted-foreground">
+              {label}
+              <input type="range" min={0} max={5} value={prefs.w[k]} onChange={(e) => setPrefs({ w: { ...prefs.w, [k]: Number(e.target.value) } })} className="h-7 accent-brand" />
+            </label>
+          ))}
+        </div>
+      </details>
+      <button type="button" onClick={() => setPrefs(DEFAULT_PREFS)} className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">Restablecer</button>
+    </div>
+  )
+
   return (
     <div className="grid animate-rise items-start gap-5 pb-24 lg:grid-cols-[21rem_minmax(0,1fr)] lg:pb-0">
-      {/* ───── Panel: materias y preferencias ───── */}
-      <aside className="overflow-hidden rounded-2xl border bg-card lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col">
-        <div className="relative m-3 mb-1 grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium" role="tablist">
+      {/* ───── Panel: materias y preferencias (en móvil: paso «elegir», a pantalla completa sin scroll anidado) ───── */}
+      <aside className={cn("rounded-2xl border bg-card lg:sticky lg:top-6 lg:flex lg:max-h-[calc(100dvh-3rem)] lg:flex-col lg:overflow-hidden", step === "ver" && "max-lg:hidden")}>
+        <div className="relative m-3 mb-1 grid grid-cols-2 rounded-xl bg-muted p-1 text-sm font-medium max-lg:hidden" role="tablist">
           <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
             style={{ transform: `translateX(${panel === "prefs" ? 100 : 0}%)`, transition: `transform .45s ${spring}` }} />
           {([["materias", "Materias"], ["prefs", "Preferencias"]] as const).map(([v, label]) => (
@@ -206,101 +262,107 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
           ))}
         </div>
 
-        {panel === "materias" ? (
-          <div key="m" className="flex min-h-0 flex-1 animate-fade-in flex-col">
-            <div className="space-y-2.5 px-4 pt-3 pb-2">
-              <label className="relative block">
-                <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar materia o código" type="search"
-                  className="h-11 w-full rounded-xl border bg-background pr-3 pl-10 text-sm outline-none transition focus:border-foreground/40" />
-              </label>
-              {/* filtro: todas o solo las elegidas (reemplaza la fila de chips, que amontonaba el panel) */}
-              <div className="flex gap-1.5 text-xs font-medium">
-                {([[false, `Todas · ${courses.length}`], [true, `Elegidas · ${sel.length}`]] as const).map(([v, label]) => (
-                  <button key={String(v)} type="button" aria-pressed={onlySel === v} onClick={() => setOnlySel(v)} disabled={v && !sel.length}
-                    className={cn("rounded-full px-3 py-1.5 transition duration-300 disabled:opacity-40", onlySel === v ? "bg-foreground text-background" : "bg-muted text-muted-foreground hover:text-foreground")}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="max-h-[24rem] min-h-0 flex-1 overflow-auto px-2 pb-2 [scrollbar-width:thin] lg:max-h-none">
-              {groups.map(([cat, list]) => (
-                <section key={cat}>
-                  {groups.length > 1 && (
-                    <h4 className="sticky top-0 z-10 bg-card/95 px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
-                      {cat} <span className="font-normal opacity-70">· {list.length}</span>
-                    </h4>
-                  )}
-                  <ul key={`${q}${onlySel}`} className="stagger space-y-0.5">
-                    {list.map((c) => {
-                      const on = sel.includes(c.code)
-                      const virtual = c.groups.every((g) => !g.ses.length)
-                      const col = colors[c.code]
-                      return (
-                        <li key={c.code}>
-                          <button type="button" onClick={() => toggle(c.code)} aria-pressed={on}
-                            className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition duration-300 active:scale-[0.99]", on ? "" : "hover:bg-foreground/[0.04]")}
-                            style={on ? { background: `color-mix(in oklab, ${col?.bg} 16%, transparent)` } : undefined}>
-                            <span className={cn("grid size-5 shrink-0 place-items-center rounded-md border-2 transition duration-300", on ? "scale-110 -rotate-6 border-transparent" : "border-foreground/25")}
-                              style={on ? { background: col?.border } : undefined}>
-                              {on && <Check className="size-3.5 animate-pop text-white" strokeWidth={3} />}
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-sm leading-snug">{c.name}</span>
-                              <span className="num mt-0.5 block text-[11px] text-muted-foreground">{virtual ? "Virtual" : `${c.groups.length} grupo${c.groups.length === 1 ? "" : "s"}`}</span>
-                            </span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </section>
-              ))}
-              {!groups.length && <p className="px-3 py-8 text-center text-sm text-muted-foreground">{onlySel ? "Aún no eliges materias." : <>Nada coincide con «{q}».</>}</p>}
-            </div>
-            <label className="flex cursor-pointer items-center gap-2 border-t px-4 py-3 text-xs text-muted-foreground transition hover:text-foreground">
-              <FileUp className="size-3.5 shrink-0" />
-              <span className="truncate">{reading ? `Leyendo ${reading}…` : <>{plan.file ?? "PDF cargado"} · <u className="underline-offset-2">cambiar</u></>}</span>
-              <input type="file" accept="application/pdf" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = "" }} />
+        <div className={cn("flex min-h-0 flex-1 animate-fade-in flex-col", panel === "prefs" && "lg:hidden")}>
+          {/* en móvil el buscador se queda pegado bajo la barra superior mientras recorres la lista */}
+          <div className="space-y-2.5 rounded-t-2xl bg-card px-4 pt-4 pb-2 max-lg:sticky max-lg:top-[var(--appbar-h)] max-lg:z-20 lg:pt-3">
+            <p className="text-sm text-muted-foreground lg:hidden">Marca las materias que vas a ver este semestre.</p>
+            <label className="relative block">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar materia o código" type="search" enterKeyHint="search"
+                className="h-11 w-full rounded-xl border bg-background pr-3 pl-10 text-base outline-none transition focus:border-foreground/40 lg:text-sm" />
             </label>
-            {error && <p className="mx-4 mb-3 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">{error}</p>}
-          </div>
-        ) : (
-          <div key="p" className="animate-fade-in space-y-5 overflow-auto px-4 pt-2 pb-4">
-            <Range label="Salir antes de" value={prefs.end} min={8} max={22} show={timeLabel(prefs.end * 60)} onChange={(end) => setPrefs({ end })} />
-            <Range label="No entrar antes de" value={prefs.start} min={6} max={14} show={timeLabel(prefs.start * 60)} onChange={(start) => setPrefs({ start })} />
-            <div>
-              <p className="mb-2 text-sm">Día libre preferido</p>
-              <div className="relative grid grid-cols-4 rounded-xl bg-muted p-1 text-xs font-medium">
-                <span aria-hidden className="absolute inset-y-1 left-1 w-[calc(25%-0.125rem)] rounded-lg bg-background shadow-sm ring-1 ring-border/60"
-                  style={{ transform: `translateX(${FREE.findIndex(([v]) => v === prefs.free) * 100}%)`, transition: `transform .45s ${spring}` }} />
-                {FREE.map(([v, label]) => (
-                  <button key={v} type="button" aria-pressed={prefs.free === v} onClick={() => setPrefs({ free: v })}
-                    className={cn("relative rounded-lg py-2 transition-colors", prefs.free === v ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
-                ))}
-              </div>
+            {/* filtro: todas o solo las elegidas */}
+            <div className="flex gap-1.5 text-xs font-medium">
+              {([[false, `Todas · ${courses.length}`], [true, `Elegidas · ${sel.length}`]] as const).map(([v, label]) => (
+                <button key={String(v)} type="button" aria-pressed={onlySel === v} onClick={() => setOnlySel(v)} disabled={v && !sel.length}
+                  className={cn("tap rounded-full px-3 py-1.5 transition duration-300 disabled:opacity-40", onlySel === v ? "bg-foreground text-background" : "bg-muted text-muted-foreground hover:text-foreground")}>
+                  {label}
+                </button>
+              ))}
             </div>
-            <details className="group/w rounded-xl border px-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between py-2.5 text-sm font-medium">
-                Qué pesa más <ChevronDown className="size-4 text-muted-foreground transition-transform group-open/w:rotate-180" />
-              </summary>
-              <div className="space-y-3 pb-3">
-                {WEIGHTS.map(([k, label]) => (
-                  <label key={k} className="grid grid-cols-[1fr_6.5rem] items-center gap-3 text-[13px] text-muted-foreground">
-                    {label}
-                    <input type="range" min={0} max={5} value={prefs.w[k]} onChange={(e) => setPrefs({ w: { ...prefs.w, [k]: Number(e.target.value) } })} className="accent-brand" />
-                  </label>
-                ))}
-              </div>
-            </details>
-            <button type="button" onClick={() => setPrefs(DEFAULT_PREFS)} className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">Restablecer</button>
           </div>
-        )}
+          <div className="min-h-0 flex-1 px-2 pb-2 [scrollbar-width:thin] lg:overflow-auto">
+            {groups.map(([cat, list]) => (
+              <section key={cat}>
+                {groups.length > 1 && (
+                  <h4 className="bg-card/95 px-3 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur lg:sticky lg:top-0 lg:z-10">
+                    {cat} <span className="font-normal opacity-70">· {list.length}</span>
+                  </h4>
+                )}
+                <ul key={`${q}${onlySel}`} className="stagger space-y-0.5">
+                  {list.map((c) => {
+                    const on = sel.includes(c.code)
+                    const virtual = c.groups.every((g) => !g.ses.length)
+                    const col = colors[c.code]
+                    return (
+                      <li key={c.code}>
+                        <button type="button" onClick={() => toggle(c.code)} aria-pressed={on}
+                          className={cn("flex min-h-14 w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition duration-300 active:scale-[0.99] lg:min-h-0", on ? "" : "hover:bg-foreground/[0.04]")}
+                          style={on ? { background: `color-mix(in oklab, ${col?.bg} 16%, transparent)` } : undefined}>
+                          <span className={cn("grid size-6 shrink-0 place-items-center rounded-md border-2 transition duration-300 lg:size-5", on ? "scale-110 -rotate-6 border-transparent" : "border-foreground/25")}
+                            style={on ? { background: col?.border } : undefined}>
+                            {on && <Check className="size-3.5 animate-pop text-white" strokeWidth={3} />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[15px] leading-snug lg:text-sm">{c.name}</span>
+                            <span className="num mt-0.5 block text-[11px] text-muted-foreground">{virtual ? "Virtual" : `${c.groups.length} grupo${c.groups.length === 1 ? "" : "s"}`}</span>
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
+            {!groups.length && <p className="px-3 py-8 text-center text-sm text-muted-foreground">{onlySel ? "Aún no eliges materias." : <>Nada coincide con «{q}».</>}</p>}
+          </div>
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 border-t px-4 py-3 text-xs text-muted-foreground transition hover:text-foreground">
+            <FileUp className="size-3.5 shrink-0" />
+            <span className="truncate">{reading ? `Leyendo ${reading}…` : <>{plan.file ?? "PDF cargado"} · <u className="underline-offset-2">cambiar</u></>}</span>
+            <input type="file" accept="application/pdf" className="sr-only" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = "" }} />
+          </label>
+          {error && <p className="mx-4 mb-3 rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">{error}</p>}
+        </div>
+
+        {/* escritorio: preferencias en el mismo panel (en móvil van en una hoja inferior) */}
+        <div className={cn("animate-fade-in overflow-auto px-4 pt-3 pb-4", panel === "prefs" ? "max-lg:hidden" : "hidden")}>{prefsUI}</div>
       </aside>
 
-      {/* ───── Propuestas ───── */}
-      <section className="min-w-0 space-y-4">
+      {/* Móvil · paso 1: el botón para pasar a las propuestas, siempre a mano del pulgar */}
+      {step === "elegir" && (
+        <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 -mt-2 md:bottom-4 lg:hidden">
+          <button type="button" onClick={() => goStep("ver")} disabled={!sel.length}
+            className="flex h-16 w-full animate-rise items-center gap-3 rounded-2xl bg-foreground pr-4 pl-5 text-left text-background shadow-lg shadow-black/25 transition active:scale-[0.98] disabled:opacity-60">
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">{sel.length ? `${sel.length} materia${sel.length === 1 ? "" : "s"} elegida${sel.length === 1 ? "" : "s"}` : "Elige al menos una materia"}</span>
+              <span className="block truncate text-xs opacity-70">
+                {!sel.length ? "Toca las de la lista" : cur ? `${result.list.length} propuesta${result.list.length === 1 ? "" : "s"} sin cruces` : "Chocan entre sí: revisa cuáles"}
+              </span>
+            </span>
+            {sel.length > 0 && <span className="flex items-center gap-1.5 text-sm font-semibold">Ver <ArrowRight className="size-4" /></span>}
+          </button>
+        </div>
+      )}
+
+      {/* ───── Propuestas (en móvil: paso «ver») ───── */}
+      <section className={cn("min-w-0 space-y-4", step === "elegir" && "max-lg:hidden")}>
+        {/* Móvil: volver a las materias y abrir preferencias */}
+        <div className="flex items-center gap-2 lg:hidden">
+          <button type="button" onClick={() => goStep("elegir")}
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border bg-card pr-4 pl-3 text-sm font-medium transition active:scale-95">
+            <ArrowLeft className="size-4" /> Materias
+            <span className="num grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[11px] text-white">{sel.length}</span>
+          </button>
+          <button type="button" onClick={() => setPrefsOpen(true)}
+            className="ml-auto flex h-11 min-w-0 items-center gap-2 rounded-full border bg-card pr-4 pl-3 text-left transition active:scale-95">
+            <SlidersHorizontal className="size-4 shrink-0 text-brand" />
+            <span className="min-w-0 leading-tight">
+              <span className="block text-sm font-medium">Preferencias</span>
+              <span className="num block truncate text-[10px] text-muted-foreground">{prefsSummary}</span>
+            </span>
+          </button>
+        </div>
+
         {!chosen.length ? (
           <div className="animate-scale-in rounded-2xl border border-dashed bg-card/60 px-6 py-16 text-center">
             <div className="grad mx-auto mb-4 grid size-12 place-items-center rounded-xl"><Sparkles className="size-5" /></div>
@@ -316,13 +378,19 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
             <div className="mt-3 flex flex-wrap justify-center gap-1.5">
               {result.conflicts.map(([a, b]) => <span key={`${a}-${b}`} className="rounded-full bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive">{chosen[a].name} × {chosen[b].name}</span>)}
             </div>
+            <button type="button" onClick={() => goStep("elegir")} className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl border px-4 text-sm font-medium lg:hidden">
+              <ArrowLeft className="size-4" /> Cambiar materias
+            </button>
           </div>
         ) : (
           <>
             <ProposalBar result={result} idx={idx} go={go} prefs={prefs} chosen={chosen} colors={colors} sat={sat} />
-            <Week pick={cur.pick} chosen={chosen} colors={colors} prefs={prefs} sat={sat} lit={lit} setLit={setLit} timeLabel={timeLabel} />
+            <div {...swipe} className="touch-pan-y">
+              <Week pick={cur.pick} chosen={chosen} colors={colors} prefs={prefs} sat={sat} lit={lit} setLit={setLit} timeLabel={timeLabel} />
+              {result.list.length > 1 && <p className="mt-2 text-center text-[11px] text-muted-foreground sm:hidden">Desliza la semana para ver otra propuesta · toca una clase para resaltarla</p>}
+            </div>
             <div className="overflow-hidden rounded-2xl border bg-card">
-              <div className="flex items-baseline justify-between px-4 pt-3.5 pb-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 px-4 pt-3.5 pb-1">
                 <h3 className="text-sm font-semibold">Grupos de esta propuesta</h3>
                 <span className="text-xs text-muted-foreground">Fija un grupo y lo demás se acomoda</span>
               </div>
@@ -330,26 +398,27 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
                 {cur.pick.map((o, ci) => {
                   const c = chosen[ci]
                   return (
-                    <li key={c.code} onMouseEnter={() => setLit(ci)} onMouseLeave={() => setLit(null)}
-                      className={cn("grid animate-rise grid-cols-[0.25rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 transition-colors sm:grid-cols-[0.25rem_minmax(0,1fr)_auto] sm:items-center", lit === ci && "bg-foreground/[0.04]")}
+                    <li key={c.code} onPointerEnter={(e) => e.pointerType === "mouse" && setLit(ci)} onPointerLeave={(e) => e.pointerType === "mouse" && setLit(null)}
+                      className={cn("grid animate-rise grid-cols-[0.25rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 px-4 py-3.5 transition-colors sm:grid-cols-[0.25rem_minmax(0,1fr)_auto] sm:items-center sm:gap-y-1.5 sm:py-3", lit === ci && "bg-foreground/[0.04]")}
                       style={{ animationDelay: `${ci * 40}ms` }}>
                       <span className="row-span-2 h-full rounded-full sm:row-span-1" style={{ background: colors[c.code]?.border }} />
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold">{c.name}</p>
-                        <p className="num truncate text-xs text-muted-foreground">
+                        <p className="text-sm font-semibold max-sm:leading-snug sm:truncate">{c.name}</p>
+                        <p className="num text-xs text-muted-foreground sm:truncate">
                           {o.ses.length ? o.ses.map((s) => `${SHORT[s.d]} ${timeLabel(s.s)}–${timeLabel(s.e)}`).join(" · ") : "Virtual · sin horario fijo"}
                           {o.teacher ? ` · ${o.teacher}` : ""}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="num text-sm font-semibold">G{o.groups[0]}{o.groups.length > 1 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">o {o.groups.slice(1).join(", ")}</span>}</span>
-                        <span className="relative">
+                        <span className="num shrink-0 text-sm font-semibold">G{o.groups[0]}{o.groups.length > 1 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">o {o.groups.slice(1).join(", ")}</span>}</span>
+                        <span className="relative max-sm:flex-1">
+                          {/* en el teléfono abre el selector nativo del sistema: más cómodo que un menú propio */}
                           <select value={pins[c.code] ?? ""} onChange={(e) => pin(c.code, e.target.value)} aria-label={`Grupo de ${c.name}`}
-                            className={cn("h-8 max-w-36 appearance-none rounded-lg border pr-7 pl-2.5 text-xs transition", pins[c.code] ? "border-foreground bg-foreground text-background" : "bg-background")}>
-                            <option value="">Automático</option>
+                            className={cn("h-10 w-full appearance-none rounded-lg border pr-8 pl-3 text-sm transition sm:h-8 sm:max-w-36 sm:pl-2.5 sm:text-xs", pins[c.code] ? "border-foreground bg-foreground text-background" : "bg-background")}>
+                            <option value="">Grupo automático</option>
                             {optionsOf(c).map((a) => <option key={a.sig} value={a.sig}>Fijar G{a.groups.join("/")}{a.ses.length ? ` · ${a.ses.map((s) => `${SHORT[s.d]} ${timeLabel(s.s)}`).join(", ")}` : " · virtual"}</option>)}
                           </select>
-                          {pins[c.code] ? <Lock className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-background" /> : <ChevronDown className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-muted-foreground" />}
+                          {pins[c.code] ? <Lock className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-background" /> : <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />}
                         </span>
                       </div>
                     </li>
@@ -362,18 +431,45 @@ function Planner({ plan, subjects, onChange, onApply, onFile, reading, error, ti
 
         {cur && (
           <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex animate-rise items-center gap-3 rounded-2xl border bg-card p-2.5 pl-4 shadow-(--card-shadow) md:bottom-4">
-            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            <p className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">
               {newCount ? `Crea ${newCount} materia${newCount === 1 ? "" : "s"} y ` : ""}reemplaza sus clases en tu horario.
               {satInPick && " Las del sábado no se agregan."}
             </p>
-            <Button onClick={() => onApply(plan, cur.pick.map((opt, ci) => ({ course: chosen[ci], opt })), colors)} className="h-10 shrink-0 rounded-xl px-4">
+            <Button onClick={() => onApply(plan, cur.pick.map((opt, ci) => ({ course: chosen[ci], opt })), colors)} className="h-11 shrink-0 rounded-xl px-4 lg:h-10">
               <Check className="size-4" /> Usar este horario
             </Button>
           </div>
         )}
       </section>
+
+      {/* Móvil: preferencias en una hoja inferior; los cambios se ven al instante detrás */}
+      <Dialog open={prefsOpen} onOpenChange={setPrefsOpen}>
+        <DialogContent className="gap-5 sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Preferencias</DialogTitle>
+            <DialogDescription>Qué hace bueno a un horario para ti.</DialogDescription>
+          </DialogHeader>
+          {prefsUI}
+          <Button onClick={() => setPrefsOpen(false)} className="h-11 w-full rounded-xl">
+            Ver {result.list.length ? `${result.list.length} propuesta${result.list.length === 1 ? "" : "s"}` : "propuestas"}
+          </Button>
+        </DialogContent>
+      </Dialog>
     </div>
   )
+}
+
+/** ¿Pantalla de teléfono o tablet? (por debajo de lg, donde la app usa la barra inferior o el riel) */
+function useNarrow() {
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const mq = matchMedia("(max-width: 1023px)")
+    const sync = () => setNarrow(mq.matches)
+    sync()
+    mq.addEventListener("change", sync)
+    return () => mq.removeEventListener("change", sync)
+  }, [])
+  return narrow
 }
 
 function Range({ label, value, min, max, show, onChange }: { label: string; value: number; min: number; max: number; show: string; onChange: (v: number) => void }) {
@@ -406,18 +502,18 @@ function ProposalBar({ result, idx, go, prefs, chosen, colors, sat }: {
   ]
   const nd = sat ? 6 : 5
   return (
-    <div className="rounded-2xl border bg-card p-4">
+    <div className="overflow-hidden rounded-2xl border bg-card p-4">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
         <div className="flex items-baseline gap-2">
-          <span key={idx} className="num inline-block text-5xl leading-none font-semibold tracking-tighter"
+          <span key={idx} className="num inline-block text-4xl leading-none font-semibold tracking-tighter sm:text-5xl"
             style={{ animation: `${dir.current.d < 0 ? "drop" : "rise"} .45s ${spring} both` }}>
             {String(idx + 1).padStart(2, "0")}
           </span>
           <span className="text-xs leading-tight text-muted-foreground">de {result.list.length}{result.count > result.list.length ? " mejores" : ""}<br />propuestas</span>
         </div>
-        <div key={idx} className="stagger flex flex-1 flex-wrap gap-1.5">
+        <div key={idx} className="stagger no-scrollbar flex gap-1.5 max-sm:order-last max-sm:-mx-4 max-sm:basis-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:px-4 sm:flex-1 sm:flex-wrap">
           {pills.map(([t, st]) => (
-            <span key={t} className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs font-medium">
+            <span key={t} className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 py-1.5 text-xs font-medium sm:py-1">
               <span className={cn("size-1.5 rounded-full", st === "ok" ? "bg-emerald-500" : st === "no" ? "bg-amber-500" : "bg-muted-foreground/50")} />{t}
             </span>
           ))}
@@ -428,7 +524,7 @@ function ProposalBar({ result, idx, go, prefs, chosen, colors, sat }: {
             const next = idx + (d as number)
             return (
               <button key={label as string} type="button" onClick={() => go(next)} disabled={next < 0 || next >= result.list.length} aria-label={label as string}
-                className="grid size-10 place-items-center rounded-full border transition duration-300 hover:bg-foreground hover:text-background active:scale-90 disabled:pointer-events-none disabled:opacity-30">
+                className="grid size-11 place-items-center rounded-full border transition duration-300 hover:bg-foreground hover:text-background active:scale-90 disabled:pointer-events-none disabled:opacity-30 sm:size-10">
                 <I className="size-4" />
               </button>
             )
@@ -436,7 +532,7 @@ function ProposalBar({ result, idx, go, prefs, chosen, colors, sat }: {
         </div>
       </div>
       {result.list.length > 1 && (
-        <div ref={stripRef} className="no-scrollbar -mx-1 mt-3.5 flex gap-2 overflow-x-auto border-t px-1 pt-3.5">
+        <div ref={stripRef} className="no-scrollbar -mx-1 mt-3.5 flex gap-2 overflow-x-auto border-t px-1 pt-3.5 max-sm:hidden">
           {result.list.slice(0, 30).map((p, i) => (
             <button key={p.pick.map((o) => o.sig).join("#")} type="button" onClick={() => go(i)} aria-current={i === idx} aria-label={`Propuesta ${i + 1}`}
               className={cn("flex shrink-0 animate-pop flex-col items-center gap-1 rounded-xl border p-1.5 transition duration-300 hover:-translate-y-0.5", i === idx ? "border-foreground/60 bg-foreground/[0.04]" : "border-transparent")}
@@ -466,25 +562,31 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
   const h1 = Math.max(...all.map((s) => Math.ceil(s.e / 60)), h0 + 6)
   const nd = sat ? 6 : 5
   const y = (min: number) => ((min - h0 * 60) / 60) * PX
+  // en el teléfono el eje de horas es mínimo («7», «1p») para dejarle el ancho a las clases
+  const twelve = /M$/.test(timeLabel(0))
+  const shortHour = (h: number) => (twelve ? `${h % 12 || 12}${h < 12 ? "a" : "p"}` : String(h))
   const byDay = Array.from({ length: nd }, (_, d) => pick.flatMap((o, ci) => o.ses.filter((s) => s.d === d).map((s, k) => ({ s, ci, k }))).sort((a, b) => a.s.s - b.s.s))
 
   return (
-    <div className="overflow-x-auto overflow-y-hidden rounded-2xl border bg-card">
-      <div className="min-w-[34rem] pb-2">
+    <div className="overflow-hidden rounded-2xl border bg-card">
+      <div className="pb-2">
         <div className="flex px-1 pt-2.5 pb-2">
-          <div className="w-14 shrink-0" />
+          <div className="w-7 shrink-0 sm:w-14" />
           {byDay.map((list, d) => (
             <div key={d} className="flex-1 text-center">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">{SHORT[d]}</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground sm:tracking-[0.16em]">{SHORT[d]}</span>
               <span className={cn("block h-3.5 text-[10px] font-semibold uppercase tracking-wider text-brand transition-opacity duration-500", list.length && "opacity-0")}>libre</span>
             </div>
           ))}
         </div>
         <div className="relative flex border-t" style={{ height: (h1 - h0) * PX + 12 }}>
-          <div className="relative w-14 shrink-0">
+          <div className="relative w-7 shrink-0 sm:w-14">
             {Array.from({ length: h1 - h0 + 1 }, (_, i) => (
               // eje compacto: «6:00» (24 h) o «6 AM» (12 h), siempre en una línea
-              <span key={i} className="num absolute right-2.5 whitespace-nowrap text-[10px] text-muted-foreground/80" style={{ top: i * PX }}>{timeLabel((h0 + i) * 60).replace(/:00 (AM|PM)$/, " $1")}</span>
+              <span key={i} className="num absolute right-1.5 whitespace-nowrap text-[10px] text-muted-foreground/80 sm:right-2.5" style={{ top: i * PX }}>
+                <span className="sm:hidden">{shortHour(h0 + i)}</span>
+                <span className="max-sm:hidden">{timeLabel((h0 + i) * 60).replace(/:00 (AM|PM)$/, " $1")}</span>
+              </span>
             ))}
           </div>
           {byDay.map((list, d) => {
@@ -495,26 +597,27 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
               <div key={d} className="relative flex-1 border-l border-border/50">
                 {Array.from({ length: h1 - h0 + 1 }, (_, i) => <div key={i} className="absolute inset-x-0 border-t border-dashed border-border/40" style={{ top: i * PX + 6 }} />)}
                 {!list.length && (
-                  <div aria-hidden className="absolute inset-1.5 grid animate-fade-in place-items-center rounded-xl bg-brand/[0.05]">
-                    <span className="text-3xl font-semibold tracking-[0.2em] text-brand/25 uppercase [writing-mode:vertical-rl] rotate-180">Libre</span>
+                  <div aria-hidden className="absolute inset-0.5 grid animate-fade-in place-items-center rounded-xl bg-brand/[0.05] sm:inset-1.5">
+                    <span className="text-xl sm:text-3xl font-semibold tracking-[0.2em] text-brand/25 uppercase [writing-mode:vertical-rl] rotate-180">Libre</span>
                   </div>
                 )}
                 {gaps.map((g) => (
-                  <div key={g.s} className="absolute inset-x-1.5 grid animate-fade-in place-items-center rounded-lg border border-dashed border-amber-500/60 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                  <div key={g.s} className="absolute inset-x-0.5 grid animate-fade-in sm:inset-x-1.5 place-items-center rounded-lg border border-dashed border-amber-500/60 text-[10px] font-medium text-amber-700 dark:text-amber-300"
                     style={{ top: y(g.s) + 6 + 2, height: y(g.e) - y(g.s) - 4, background: "repeating-linear-gradient(-45deg,transparent 0 5px,color-mix(in oklab,var(--color-amber-500) 12%,transparent) 5px 10px)" }}>
-                    <span className="num">Hueco {hours(g.e - g.s)}</span>
+                    <span className="num"><span className="max-sm:hidden">Hueco </span>{hours(g.e - g.s)}</span>
                   </div>
                 ))}
                 {list.map(({ s, ci, k }, i) => {
                   const c = chosen[ci], col = colors[c.code]
                   const h = y(s.e) - y(s.s) - 3
                   return (
-                    <div key={`${ci}-${k}`} onMouseEnter={() => setLit(ci)} onMouseLeave={() => setLit(null)}
-                      className={cn("absolute inset-x-1.5 z-[1] animate-pop overflow-hidden rounded-lg py-1.5 pr-2 pl-3 text-left text-neutral-900 shadow-[inset_3px_0_0_var(--c)] transition duration-300",
+                    <div key={`${ci}-${k}`} onPointerEnter={(e) => e.pointerType === "mouse" && setLit(ci)} onPointerLeave={(e) => e.pointerType === "mouse" && setLit(null)}
+                      onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType !== "mouse") setLit(lit === ci ? null : ci) }}
+                      className={cn("absolute inset-x-0.5 z-[1] animate-pop overflow-hidden rounded-lg py-1 pr-1 pl-2 text-left sm:inset-x-1.5 sm:py-1.5 sm:pr-2 sm:pl-3 text-neutral-900 shadow-[inset_3px_0_0_var(--c)] transition duration-300",
                         lit !== null && (lit === ci ? "z-10 scale-[1.04]" : "opacity-40 saturate-50"))}
                       style={{ "--c": col?.border, background: col?.bg, top: y(s.s) + 6 + 1, height: h, animationDelay: `${(d * 3 + i) * 35}ms`, viewTransitionName: `pv-${ci}-${k}` } as React.CSSProperties}>
-                      <p className="line-clamp-2 text-[11px] leading-tight font-semibold lg:text-xs">{c.name}</p>
-                      {h > 44 && <p className="num mt-0.5 text-[10px] opacity-70">G{pick[ci].groups[0]} · {timeLabel(s.s)}</p>}
+                      <p className="line-clamp-3 text-[10px] leading-tight font-semibold sm:line-clamp-2 sm:text-[11px] lg:text-xs">{c.name}</p>
+                      {h > 44 && <p className="num mt-0.5 text-[10px] opacity-70 max-sm:hidden">G{pick[ci].groups[0]} · {timeLabel(s.s)}</p>}
                     </div>
                   )
                 })}
@@ -522,7 +625,7 @@ function Week({ pick, chosen, colors, prefs, sat, lit, setLit, timeLabel }: {
             )
           })}
           {prefs.end > h0 && prefs.end < h1 && (
-            <div aria-hidden className="pointer-events-none absolute right-0 left-14 z-[5] border-t-2 border-dashed border-brand/70 transition-[top] duration-500" style={{ top: y(prefs.end * 60) + 6, viewTransitionName: "pv-end" }}>
+            <div aria-hidden className="pointer-events-none absolute right-0 left-7 z-[5] sm:left-14 border-t-2 border-dashed border-brand/70 transition-[top] duration-500" style={{ top: y(prefs.end * 60) + 6, viewTransitionName: "pv-end" }}>
               <span className="num absolute -top-2.5 right-1.5 rounded-full bg-brand px-2 py-px text-[10px] font-semibold text-white">{timeLabel(prefs.end * 60)}</span>
             </div>
           )}
