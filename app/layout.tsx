@@ -33,6 +33,22 @@ export const metadata: Metadata = {
     ],
   },
   appleWebApp: { capable: true, title: 'Mi semestre', statusBarStyle: 'black-translucent' },
+  metadataBase: new URL('https://gestion-universitaria-fikx.vercel.app'),
+  openGraph: {
+    type: 'website',
+    locale: 'es_CO',
+    siteName: 'Mi semestre',
+    title: 'Mi semestre — Horario, notas y exámenes',
+    description: 'Arma tu horario sin cruces, calcula la nota que necesitas y lleva tus faltas y exámenes en un solo lugar.',
+    url: '/',
+    images: [{ url: '/og-image.png', width: 1200, height: 627, alt: 'Mi semestre, planner universitario' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Mi semestre — Horario, notas y exámenes',
+    description: 'Arma tu horario sin cruces, calcula la nota que necesitas y lleva tus faltas y exámenes en un solo lugar.',
+    images: ['/og-image.png'],
+  },
 }
 
 export const viewport: Viewport = {
