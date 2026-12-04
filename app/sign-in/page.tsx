@@ -8,7 +8,7 @@ export default async function SignInPage() {
   if (session?.user) redirect("/")
 
   return (
-    <main className="flex min-h-svh w-full items-center justify-center px-4 py-12">
+    <main>
       <SignInCard />
     </main>
   )

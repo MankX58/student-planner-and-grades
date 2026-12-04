@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0a0b">
+<title>Política de privacidad — Mi semestre</title>
+<style>
+  :root { color-scheme: dark light; --bg:#0a0a0b; --panel:#121213; --line:#232326; --text:#ececf1; --text2:#c4c4cc; --muted:#8b8b96; --glow:.10; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f3f3f5; --panel:#fbfbfc; --line:#e0e0e4; --text:#16161a; --text2:#3a3a42; --muted:#6b6b76; --glow:.16; } }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.7 'Sora', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif; -webkit-font-smoothing: antialiased; min-height: 100dvh;
+    background-image: radial-gradient(48rem 30rem at 100% -10%, color-mix(in srgb, var(--a) calc(var(--glow) * 100%), transparent), transparent 65%); background-repeat: no-repeat; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 28px 18px 72px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .back { color: var(--muted); text-decoration: none; font-size: .85rem; }
+  .back:hover { color: var(--text); }
+  .tabs { display: inline-flex; padding: 4px; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; }
+  .tabs a { padding: 7px 16px; border-radius: 999px; font-size: .82rem; font-weight: 500; color: var(--muted); text-decoration: none; transition: color .2s, background .2s; }
+  .tabs a:hover { color: var(--text); }
+  .tabs a[aria-current] { background: linear-gradient(135deg, var(--g1), var(--g2)); color: var(--ink); }
+  header.hero { margin: 44px 0 26px; }
+  .badge { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; font-weight: 700; font-size: 1.4rem; color: var(--ink);
+    background: linear-gradient(135deg, var(--g1), var(--g2)); box-shadow: 0 14px 30px -14px var(--a); }
+  .kicker { margin-top: 20px; font-size: .75rem; letter-spacing: .14em; text-transform: uppercase; color: var(--a); font-weight: 600; }
+  h1 { margin-top: 6px; font-size: clamp(1.7rem, 5vw, 2.3rem); line-height: 1.15; letter-spacing: -.02em; font-weight: 700; }
+  .meta { margin-top: 12px; display: inline-block; font-size: .78rem; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; }
+  .intro { color: var(--text2); margin: 22px 0 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .chips span { font-size: .8rem; padding: 6px 13px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--a) 35%, var(--line)); background: color-mix(in srgb, var(--a) 9%, transparent); }
+  .chips span::before { content: '✓'; color: var(--a); margin-right: 7px; font-weight: 700; }
+  main { counter-reset: s; display: grid; gap: 14px; margin-top: 30px; }
+  section { counter-increment: s; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 22px 24px; box-shadow: 0 1px 0 rgb(255 255 255 / .03) inset, 0 20px 40px -28px rgb(0 0 0 / .6); }
+  h2 { font-size: 1.02rem; font-weight: 600; display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+  h2::before { content: counter(s, decimal-leading-zero); font: 500 .78rem ui-monospace, 'JetBrains Mono', Consolas, monospace; color: var(--a); }
+  section p, section li { color: var(--text2); font-size: .94rem; }
+  section p + p, section ul + p, section p + ul { margin-top: 10px; }
+  ul { list-style: none; display: grid; gap: 8px; }
+  li { position: relative; padding-left: 20px; }
+  li::before { content: ''; position: absolute; left: 3px; top: .72em; width: 6px; height: 6px; border-radius: 50%; background: var(--a); }
+  b { color: var(--text); font-weight: 600; }
+  a { color: var(--a); text-underline-offset: 3px; }
+  footer { margin-top: 34px; text-align: center; font-size: .82rem; color: var(--muted); }
+  footer a { color: var(--text2); }
+  @media (max-width: 480px) { section { padding: 18px; border-radius: 16px; } header.hero { margin-top: 32px; } }
+  @media print { body { background: #fff; color: #000; } section { box-shadow: none; } .tabs, .back { display: none; } }
+</style>
+</head>
+<body style="--a:oklch(.75 .12 275);--g1:oklch(.86 .07 275);--g2:oklch(.66 .15 275);--ink:oklch(.18 .05 275)">
+<div class="wrap">
+  <div class="top"><a class="back" href="/">← Volver a Mi semestre</a><nav class="tabs" aria-label="Documentos legales"><a href="privacidad.html" aria-current="page">Privacidad</a><a href="terminos.html">Términos</a></nav></div>
+  <header class="hero">
+    <div class="badge" aria-hidden="true">M</div>
+    <p class="kicker">Mi semestre</p>
+    <h1>Política de privacidad</h1>
+    <span class="meta">Última actualización: 16 de noviembre de 2026</span>
+    <div class="intro"><p>Esta política explica qué datos recoge <b>Mi semestre</b> (horario, notas, exámenes y faltas académicas), en adelante "la App", y cómo se usan. La ofrece <b>Manuel Gutiérrez</b>. Contacto: <b>manuelguvi500@gmail.com</b>.</p>
+</div>
+    <div class="chips"><span>No vendemos tus datos</span><span>Sin publicidad</span><span>Exporta y elimina tu cuenta cuando quieras</span></div>
+  </header>
+  <main>
+<section><h2>Datos que recogemos</h2>
+<ul>
+  <li><b>Cuenta:</b> correo electrónico, nombre y foto de perfil (si inicias sesión con Google) y tu contraseña, que se guarda cifrada (hash), nunca en texto plano.</li>
+  <li><b>Tu contenido:</b> tus materias, horario, notas, exámenes, faltas y ajustes.</li>
+  <li><b>Datos técnicos:</b> usamos Vercel Analytics para medir visitas de forma agregada (páginas vistas, país, tipo de dispositivo) sin identificarte personalmente.</li>
+</ul>
+</section>
+<section><h2>Para qué los usamos</h2>
+<ul><li>Crear tu cuenta y mantener tu sesión.</li><li>Guardar tu información y sincronizarla entre tus dispositivos.</li><li>Mantener y corregir errores de la App.</li></ul>
+<p>No vendemos tus datos, no mostramos publicidad y no los usamos para perfilarte.</p>
+</section>
+<section><h2>Dónde se guardan</h2>
+<p>En tu dispositivo (almacenamiento local) y, si has iniciado sesión, en una base de datos PostgreSQL alojada en <b>Neon</b>. La App se aloja en <b>Vercel</b>. El inicio de sesión con Google lo gestiona <b>Google</b>. Estos proveedores pueden procesar datos en servidores fuera de tu país.</p>
+</section>
+<section><h2>Con quién se comparten</h2>
+<p>Solo con los proveedores técnicos del punto 3, necesarios para que la App funcione, y si la ley nos obliga. No compartimos tus datos con fines comerciales.</p>
+</section>
+<section><h2>Conservación</h2>
+<p>Mientras tengas la cuenta activa. Si la eliminas, borramos tus datos en un máximo de 30 días, salvo que la ley exija conservar algo.</p>
+</section>
+<section><h2>Tus derechos</h2>
+<p>Puedes acceder a tus datos, corregirlos, exportarlos (Ajustes), eliminarlos y retirar tu consentimiento. Para eliminar tu cuenta y tus datos escribe a <b>manuelguvi500@gmail.com</b> desde el correo de tu cuenta.</p>
+</section>
+<section><h2>Seguridad</h2>
+<p>Las comunicaciones usan HTTPS y las contraseñas se guardan con hash. Ningún sistema es 100 % seguro.</p>
+</section>
+<section><h2>Menores</h2>
+<p>La App no está dirigida a menores de 13 años (o de la edad mínima legal en tu país).</p>
+</section>
+<section><h2>Cambios y contacto</h2>
+<p>Si cambiamos esta política actualizaremos la fecha de arriba. Contacto: <b>manuelguvi500@gmail.com</b> · <b>Colombia</b>.</p></section>
+  </main>
+  <footer>© 2026 Manuel Gutiérrez · <a href="mailto:manuelguvi500@gmail.com">manuelguvi500@gmail.com</a> · Colombia</footer>
+</div>
+</body>
+</html>
